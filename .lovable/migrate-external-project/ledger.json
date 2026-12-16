@@ -40,8 +40,8 @@
    "capability": "uploaded file bytes",
    "source": "student-photos, question-figures buckets",
    "outcome": "migrate",
-   "status": "pending",
-   "next_action": "buckets student-photos and question-figures created empty; owner must upload the student photos zip (and question figures if any)"
+   "status": "verified",
+   "next_action": "106 of 106 student photos uploaded and one opened in IT Admin; question-figures bucket empty (no export supplied)"
   },
   {
    "capability": "external providers",
