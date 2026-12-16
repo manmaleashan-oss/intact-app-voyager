@@ -1,4 +1,6 @@
-import { cacheProfile, clearProfile, sealedExams, sealExam, localWarningCount, type SealedExam } from "@/lib/offline-exam";
+import { acknowledgeSeal, cacheProfile, clearProfile, sealedExams, sealExam, localWarningCount, type SealedExam } from "@/lib/offline-exam";
+import { studentDeliverSeal } from "@/lib/offline-exam.functions";
+import { SUBMIT_TIMEOUT_MS, submitOutcome } from "@/lib/submit-rules";
 import { useOfflineSubmissions } from "@/lib/use-offline-submissions";
 import { prepareOfflineShell } from "@/lib/offline-shell";
 import { createFileRoute } from "@tanstack/react-router";
@@ -491,6 +493,9 @@ function Exam({ student, onExit, onReauth, quizId = null }: { student: PublicStu
   type SyncOut = { pauseReason: string | null; paused: boolean; status: string; violations: number; secondsLeft: number; timeUp: boolean; trafficPaused?: boolean; review?: { score: number; total: number; correct: Record<string, number> } };
   const sync = (a: { data: SyncIn }): Promise<SyncOut> => quizId ? syncQuiz({ data: { ...a.data, quizId } }) : syncExam(a);
   const quizRequest = useServerFn(studentQuizRequest);
+  const deliverSeal = useServerFn(studentDeliverSeal);
+  const submittingRef = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
   const [roomNeeded, setRoomNeeded] = useState(false);
   const [room, setRoom] = useState("");
   const [roomBusy, setRoomBusy] = useState(false);
@@ -593,9 +598,35 @@ function Exam({ student, onExit, onReauth, quizId = null }: { student: PublicStu
     return () => window.removeEventListener("bh-seal-delivered", delivered);
   }, []);
 
+  // Submit goes straight to the server; the answers are only parked on this device when that request fails.
+  const submitNow = async () => {
+    const p = paperRef.current;
+    if (!p?.offlineReceipt || sealedRef.current || endedRef.current || pausedRef.current || submittingRef.current) return;
+    const receipt = p.offlineReceipt;
+    submittingRef.current = true; setSubmitting(true);
+    let status: string | null = null;
+    try {
+      // Always try the server, even when the device claims to be offline: desktop shells can report that wrongly.
+      const sealedAt = new Date(Math.min(Date.now(), finishByRef.current || Date.now())).toISOString();
+      const r = await Promise.race([
+        deliverSeal({ data: { id: student.id, name: student.name, token: who.token, receipt, answers: answersRef.current, sealedAt, reason: "submitted", violations: violationsRef.current } }),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), SUBMIT_TIMEOUT_MS)),
+      ]);
+      status = typeof r.status === "string" ? r.status : null;
+    } catch { status = null; }
+    finally { submittingRef.current = false; setSubmitting(false); }
+    const outcome = submitOutcome(status);
+    if (outcome === "offline") { finishOffline("submitted"); return; }
+    // Confirmed by the server: drop any copy sealed meanwhile and show the official end screen.
+    if (sealedRef.current) { try { acknowledgeSeal(receipt); } catch { /* the queue retries harmlessly */ } sealedRef.current = null; setSealed(null); }
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    setErr(""); setSyncWarning(false); offlineRef.current = false; setOffline(false);
+    endedRef.current = outcome; setEnded(outcome);
+    void exitFullscreen();
+  };
   const push = async (extra: { violation?: "fullscreen" | "focus"; submit?: boolean } = {}, heartbeat = false) => {
     if (sealedRef.current) return;
-    if (extra.submit && paperRef.current?.offlineReceipt) { finishOffline("submitted"); return; }
+    if (extra.submit && paperRef.current?.offlineReceipt) { await submitNow(); return; }
     if (endedRef.current || !backupKey.current) return; // nothing to save until the exam has loaded
     // Background status pings give way to anything already in flight; submissions and answers always go through.
     if (heartbeat && (syncingRef.current || queuedRef.current)) return;
@@ -942,7 +973,7 @@ function Exam({ student, onExit, onReauth, quizId = null }: { student: PublicStu
           <div className="glass w-full max-w-sm p-6 text-center">
             <h2 id="submit-title" className="text-lg font-bold">Submit your exam now?</h2>
             <p className="mt-2 text-sm text-muted-foreground">{paper.paper.length - answeredCount} question(s) unanswered. You cannot change answers after submitting.</p>
-            <div className="mt-5 flex gap-2"><Btn variant="ghost" className="flex-1" onClick={() => setAskSubmit(false)}>Keep working</Btn><Btn variant="accent" className="flex-1" onClick={() => { setAskSubmit(false); push({ submit: true }); }}>Submit</Btn></div>
+            <div className="mt-5 flex gap-2"><Btn variant="ghost" className="flex-1" disabled={submitting} onClick={() => setAskSubmit(false)}>Keep working</Btn><Btn variant="accent" className="flex-1" disabled={submitting} onClick={() => { void push({ submit: true }).finally(() => setAskSubmit(false)); }}>{submitting ? "Submitting…" : "Submit"}</Btn></div>
           </div>
         </div>
       )}

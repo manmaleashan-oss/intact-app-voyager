@@ -5,7 +5,7 @@
   "buildCommand": "mkdir -p vercel-proxy && echo ok > vercel-proxy/.keep",
   "outputDirectory": "vercel-proxy",
   "rewrites": [
-    { "source": "/", "destination": "https://bhsss-exam-clock-hub.lovable.app/" },
-    { "source": "/:path*", "destination": "https://bhsss-exam-clock-hub.lovable.app/:path*" }
+    { "source": "/", "destination": "https://intact-app-voyager.lovable.app/" },
+    { "source": "/:path*", "destination": "https://intact-app-voyager.lovable.app/:path*" }
   ]
 }

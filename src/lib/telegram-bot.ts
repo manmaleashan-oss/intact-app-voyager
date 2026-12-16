@@ -112,7 +112,7 @@ export function inAudience(audience: Audience, u: { blocked: boolean; student_co
 }
 
 /** This school's live Lovable site (published address; the Vercel site only forwards to it). */
-export const LIVE_SITE = "https://bhsss-exam-clock-hub.lovable.app";
+export const LIVE_SITE = "https://intact-app-voyager.lovable.app";
 
 /** The school's own Vercel address; it forwards to LIVE_SITE once that Vercel project is redeployed from this repository. */
 export const VERCEL_SITE = "https://bhsss-exam-portal.vercel.app";
@@ -126,7 +126,7 @@ export const PORTAL_SITE = VERCEL_SITE;
  * site, the published site, a custom domain) uses the one stable live address, so "Connect bot"
  * gives the same result wherever it is pressed.
  */
-const PROJECT_ID = "45c45f84-ed62-4a0e-882d-1b3b85e891d0";
+const PROJECT_ID = "6ecada5c-630f-41fa-aeed-1fb2637ce02b";
 export function webhookUrlFor(origin: string) {
   const u = new URL(origin);
   // Only this school's own Lovable preview may redirect the bot; anything else uses the live site.
