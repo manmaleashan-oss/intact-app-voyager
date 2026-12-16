@@ -48,7 +48,7 @@
    "source": "Telegram bot, Lovable AI Gateway",
    "outcome": "preserve",
    "status": "pending",
-   "next_action": "Telegram needs TELEGRAM_BOT_TOKEN; AI gateway key present"
+   "next_action": "bot token saved; webhook must be re-registered after publish"
   },
   {
    "capability": "public endpoints",
@@ -68,8 +68,8 @@
    "capability": "secrets",
    "source": "IT_ADMIN_PASSCODE, DIRECTOR_PASSCODE, TEACHER_PASSCODE, TELEGRAM_BOT_TOKEN and others found in code",
    "outcome": "migrate",
-   "status": "pending",
-   "next_action": "IT_ADMIN_PASSCODE, DIRECTOR_PASSCODE, TEACHER_PASSCODE, TELEGRAM_BOT_TOKEN requested via secure form"
+   "status": "verified",
+   "next_action": "all four saved; IT Admin sign-in verified in preview (106 registered students shown)"
   },
   {
    "capability": "cutover",
