@@ -1,0 +1,34 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1797460606227,
+      "tag": "0000_exam_platform_full_schema",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797460616014,
+      "tag": "0001_telegram_confirmed_person_edit",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797460625286,
+      "tag": "0002_private_kiosk_controller",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797460634355,
+      "tag": "0003_kiosk_command_receipts",
+      "breakpoints": true
+    }
+  ]
+}

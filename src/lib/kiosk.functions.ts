@@ -1,0 +1,12 @@
+import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
+import { requireAdminPin } from "@/lib/identity";
+import { kioskCommandSchema } from "@/lib/kiosk-rules";
+const pass = z.string().min(1).max(200);
+const who = z.object({ name: z.string().min(1).max(100), id: z.string().min(3).max(30), token: z.string().uuid() });
+const device = z.object({ challenge: z.string().regex(/^[a-f0-9]{64}$/), os: z.enum(["win32", "linux", "darwin"]), version: z.string().max(20), locked: z.boolean() });
+export const studentKioskPoll = createServerFn({ method: "POST" }).inputValidator((d: unknown) => who.extend({ device }).parse(d)).handler(async ({ data }) => { const { kioskPoll } = await import("@/lib/kiosk.server"); return kioskPoll(data, data.device); });
+export const studentKioskExit = createServerFn({ method: "POST" }).inputValidator((d: unknown) => who.extend({ challenge: z.string().regex(/^[a-f0-9]{64}$/), pin: z.string().regex(/^\d{6}$/) }).parse(d)).handler(async ({ data }) => { const { kioskPinExit } = await import("@/lib/kiosk.server"); return kioskPinExit(data, data.challenge, data.pin); });
+export const adminKioskList = createServerFn({ method: "POST" }).inputValidator((d: unknown) => z.object({ passcode: pass }).parse(d)).handler(async ({ data }) => { requireAdminPin(data.passcode, process.env["IT_ADMIN_PASSCODE"]); const { kioskList } = await import("@/lib/kiosk.server"); return kioskList(); });
+export const adminKioskPreview = createServerFn({ method: "POST" }).inputValidator((d: unknown) => z.object({ passcode: pass, command: kioskCommandSchema }).parse(d)).handler(async ({ data }) => { requireAdminPin(data.passcode, process.env["IT_ADMIN_PASSCODE"]); const { prepareKiosk } = await import("@/lib/kiosk.server"); return prepareKiosk(data.command); });
+export const adminKioskConfirm = createServerFn({ method: "POST" }).inputValidator((d: unknown) => z.object({ passcode: pass, approval: z.string().min(1).max(100_000) }).parse(d)).handler(async ({ data }) => { requireAdminPin(data.passcode, process.env["IT_ADMIN_PASSCODE"]); const { applyKiosk } = await import("@/lib/kiosk.server"); return applyKiosk(data.approval); });

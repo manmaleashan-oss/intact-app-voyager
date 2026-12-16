@@ -1,0 +1,89 @@
+{
+ "source": "code-archive (bhsss-exam-clock-hub-main.zip, commit 6d62af5) + database_and_logs.zip (23 CSV table exports)",
+ "capabilities": [
+  {
+   "capability": "code",
+   "source": "src/, public/, android-app/, electron/, vercel.json",
+   "outcome": "migrate",
+   "status": "verified",
+   "next_action": "none; build OK and 244 tests pass. Two small fixes only: kiosk test typing and the blockedInput strict boolean from the owner's note"
+  },
+  {
+   "capability": "schema",
+   "source": "drizzle/migrations 0000-0003",
+   "outcome": "migrate",
+   "status": "verified",
+   "next_action": "none; migrations 0000-0003 applied unchanged"
+  },
+  {
+   "capability": "records",
+   "source": "database_and_logs.zip CSV exports",
+   "outcome": "migrate",
+   "status": "verified",
+   "next_action": "116 roster, 106 students with passcode hashes, 13 papers, 9 attempts, 11 alerts, 1 round, 1 class test + 1 attempt, 93 bot users, 4898 bot messages, 52 broadcasts, settings, kiosk config. Not imported: session tokens (students sign in again), 3 offline receipts (need the dropped session token), staff_credentials (1 row, credential file)"
+  },
+  {
+   "capability": "auth identities",
+   "source": "none (no user accounts; ID + passcode checked by server functions)",
+   "outcome": "preserve",
+   "status": "pending",
+   "next_action": "student sign-in with ID + passcode to be confirmed by the owner in the preview"
+  },
+  {
+   "capability": "authorization",
+   "source": "all table privileges revoked; service-role server functions",
+   "outcome": "migrate",
+   "status": "verified",
+   "next_action": "anon/authenticated have no table privileges"
+  },
+  {
+   "capability": "uploaded file bytes",
+   "source": "student-photos, question-figures buckets",
+   "outcome": "migrate",
+   "status": "pending",
+   "next_action": "buckets student-photos and question-figures created empty; owner must upload the student photos zip (and question figures if any)"
+  },
+  {
+   "capability": "external providers",
+   "source": "Telegram bot, Lovable AI Gateway",
+   "outcome": "preserve",
+   "status": "pending",
+   "next_action": "Telegram needs TELEGRAM_BOT_TOKEN; AI gateway key present"
+  },
+  {
+   "capability": "public endpoints",
+   "source": "/api/public/telegram/webhook, /api/public/kiosk/verify-exit",
+   "outcome": "preserve",
+   "status": "pending",
+   "next_action": "kiosk verify-exit responds; telegram webhook waits for the bot token"
+  },
+  {
+   "capability": "schedules",
+   "source": "pg_cron auto open/close",
+   "outcome": "migrate",
+   "status": "verified",
+   "next_action": "cron job armed by trigger only while Auto is on (auto_schedule is off)"
+  },
+  {
+   "capability": "secrets",
+   "source": "IT_ADMIN_PASSCODE, DIRECTOR_PASSCODE, TEACHER_PASSCODE, TELEGRAM_BOT_TOKEN and others found in code",
+   "outcome": "migrate",
+   "status": "pending",
+   "next_action": "IT_ADMIN_PASSCODE, DIRECTOR_PASSCODE, TEACHER_PASSCODE, TELEGRAM_BOT_TOKEN requested via secure form"
+  },
+  {
+   "capability": "cutover",
+   "source": "vercel.json proxy, Telegram webhook URL, LIVE_SITE constant",
+   "outcome": "preserve",
+   "status": "pending",
+   "next_action": "after first publish: put the new published URL in vercel.json, LIVE_SITE/PROJECT_ID (src/lib/telegram-bot.ts + test), electron PORTAL, re-register the Telegram webhook; desktop installer links still point at the old project's files and are unverified"
+  },
+  {
+   "capability": "verification",
+   "source": "vitest suite, portals",
+   "outcome": "migrate",
+   "status": "pending",
+   "next_action": "home and all four portals load from the new database; signed-in flows wait for secrets and photos"
+  }
+ ]
+}
