@@ -4,10 +4,16 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Keep the deployment badge off staff/student portals, without hiding it on home. */
-body:has([data-staff-portal="true"]) #lovable-badge,
+/* Keep the deployment badge off staff/student portals, without hiding it on home.
+   Separate rules: a browser without :has() drops a whole selector list, which used to show the badge again. */
+html.staff-portal #lovable-badge,
 body.exam-active #lovable-badge,
 body.student-portal #lovable-badge {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+body:has([data-staff-portal="true"]) #lovable-badge {
   display: none !important;
   visibility: hidden !important;
   pointer-events: none !important;

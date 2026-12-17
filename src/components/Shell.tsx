@@ -172,6 +172,12 @@ export function OfflineNotice() {
 export function Shell({ children, title, subtitle, help = false }: { children: ReactNode; title: string; subtitle: string; help?: boolean }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const staffPortal = ["/it-admin", "/director", "/teacher"].some((path) => pathname === path || pathname.startsWith(`${path}/`));
+  // Class on <html> as well as the data marker, so browsers without :has() also hide the deployment badge.
+  useEffect(() => {
+    if (!staffPortal) return;
+    document.documentElement.classList.add("staff-portal");
+    return () => document.documentElement.classList.remove("staff-portal");
+  }, [staffPortal]);
   const { data } = usePublicState();
   const live = !!data?.examLive;
   const published = !!data?.resultsPublished;
