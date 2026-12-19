@@ -29,6 +29,13 @@
       "when": 1797460634355,
       "tag": "0003_kiosk_command_receipts",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797645137189,
+      "tag": "0004_offline_delivery_clock_tolerant",
+      "breakpoints": true
     }
   ]
 }

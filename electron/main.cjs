@@ -6,6 +6,7 @@ const { BLOCKED_GLOBAL, blockedInput, trustedUrl } = require("./kiosk-policy.cjs
 const PORTAL = "https://intact-app-voyager.lovable.app/student";
 const ORIGIN = new URL(PORTAL).origin;
 const VERSION = "1.4";
+const ICON = path.join(__dirname, "icon.png");
 let win, splash, locked = false;
 const challenge = randomBytes(32).toString("hex");
 const trustedSender = e => e.sender === win?.webContents && e.senderFrame === win?.webContents.mainFrame && trustedUrl(e.senderFrame?.url, ORIGIN);
@@ -23,9 +24,9 @@ function setLocked(on) {
 }
 function showPortal() { if (!win || win.isDestroyed()) return; win.show(); if (splash && !splash.isDestroyed()) splash.close(); }
 function createWindow() {
-  splash = new BrowserWindow({ width: 480, height: 320, resizable: false, autoHideMenuBar: true, title: "Starting BHSSS Exam", backgroundColor: "#0c1222", webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false } });
+  splash = new BrowserWindow({ icon: ICON, width: 480, height: 320, resizable: false, autoHideMenuBar: true, title: "Starting BHSSS Exam", backgroundColor: "#0c1222", webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false } });
   splash.removeMenu(); splash.loadFile(path.join(__dirname, "splash.html"));
-  win = new BrowserWindow({ show: false, width: 1280, height: 820, autoHideMenuBar: true, title: "BHSSS Exam", backgroundColor: "#0c1222", webPreferences: { preload: path.join(__dirname,"preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false, spellcheck: false } });
+  win = new BrowserWindow({ icon: ICON, show: false, width: 1280, height: 820, autoHideMenuBar: true, title: "BHSSS Exam", backgroundColor: "#0c1222", webPreferences: { preload: path.join(__dirname,"preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false, spellcheck: false } });
   splash.on("closed", () => { if (win && !win.isDestroyed() && !win.isVisible()) app.quit(); });
   win.removeMenu(); win.setContentProtection(true);
   const ua = win.webContents.getUserAgent().replace(/Electron\/\S+\s?/, "");

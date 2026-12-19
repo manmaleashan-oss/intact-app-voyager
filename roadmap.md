@@ -8,3 +8,5 @@
 - [ ] Test native lockdown on real Windows/Linux/Mac devices — requires devices
 - [x] Flush saved offline submissions immediately when a connection is present (no random delay)
 - [x] Desktop app: stop false offline flags from blocking online submission
+- [x] Saved papers no longer stick on "pending upload" when the device clock is wrong or the school already has the result
+- [x] Desktop app: round icon, logo on the start screen (electron/icon.png, icon.ico)
