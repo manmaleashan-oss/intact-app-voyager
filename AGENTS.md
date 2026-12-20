@@ -55,4 +55,4 @@ use the editor.
 - All browser PDF exports use `downloadPaperPdf` with live progress; it measures cloned blocks into A4 page batches, renders at bounded page size, and releases each canvas to limit mobile memory usage.
 - Student-portal "liquid glass" styling is scoped to `body.student-portal .glass/.tile` and header utilities; the A/B/C/D choice buttons must never be restyled. No AI explanations or curriculum-unit tagging may be added to questions.
 - Data restored from the old project's CSV exports and photo zips; never drop, truncate or overwrite live tables or `student-photos` objects.
-- Shell sets `staff-portal` on `<html>`; keep the `:has()` badge rule separate (old browsers drop the list).
+- Shell sets `staff-portal` on `<html>`; keep the `:has()` badge rule separate.
