@@ -5,7 +5,7 @@ import { BookCheck, Play, Square, Eye, EyeOff, Trash2, RotateCcw, UserCheck, Dow
 import { MathText } from "@/components/MathText";
 import { Panel, Btn } from "@/components/Shell";
 import { fmt } from "@/lib/identity";
-import { QUIZ_MAX_MINUTES, QUIZ_MIN_MINUTES, QUIZ_ENTRY_SECONDS, QUIZ_ENTRY_OPTIONS } from "@/lib/quiz-rules";
+import { QUIZ_MAX_MINUTES, QUIZ_MIN_MINUTES, QUIZ_ENTRY_SECONDS, QUIZ_ENTRY_OPTIONS, QUIZ_MAX_PAPERS } from "@/lib/quiz-rules";
 import { teacherQuizzes, teacherStartQuiz, teacherQuizAction, teacherQuizReadmit, teacherQuizPermit, teacherQuizPermitAll, teacherQuizExtend, teacherQuizRetake, teacherQuizAward, teacherDismissQuizRequest } from "@/lib/quiz.functions";
 import { QUIZ_EXTEND_MINUTES } from "@/lib/quiz-rules";
 
@@ -38,12 +38,14 @@ export function TeacherQuizzes({ auth, banks }: { auth: Auth; banks: Bank[] }) {
   const cred = { passcode: auth.pw, teacherId: auth.tid };
   const { data } = useQuery({ queryKey: ["teacher-quizzes", auth.tid], queryFn: () => list({ data: cred }), refetchInterval: 5000 });
   const usable = banks.filter((b) => b.questions.length);
+  const [extraBanks, setExtraBanks] = useState<string[]>([]);
   const [bankId, setBankId] = useState(""); const [title, setTitle] = useState(""); const [minutes, setMinutes] = useState(20);
   const [entryWindowSec, setEntryWindowSec] = useState<number | null>(QUIZ_ENTRY_SECONDS);
   const [sections, setSections] = useState<string[]>([]);
   const [msg, setMsg] = useState(""); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
   const [confirmDel, setConfirmDel] = useState<string | null>(null);
   const bank = usable.find((b) => b.id === bankId);
+  const extras = [...new Set(extraBanks)].filter((id) => id !== bankId && usable.some((b) => b.id === id && b.subject === bank?.subject));
   const run = async (fn: () => Promise<unknown>, done: string) => {
     setErr(""); setMsg(""); setBusy(true);
     try { await fn(); setMsg(done); await qc.invalidateQueries({ queryKey: ["teacher-quizzes"] }); }
@@ -60,7 +62,7 @@ export function TeacherQuizzes({ auth, banks }: { auth: Auth; banks: Bank[] }) {
       <div className="mx-auto max-w-lg">
       <Panel title="Add class test" icon={<Play className="h-4 w-4" />} action={<Btn variant="ghost" title="Close Add Test" aria-label="Close Add Test" onClick={() => setCreating(false)}><X className="h-4 w-4" /></Btn>}>
         <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (!bank) return; run(async () => { const chosen = who === "students" ? picked.filter((c) => data.students.some((p) => p.code === c && sections.includes(p.section))) : [];
-            const created = await start({ data: { ...cred, bankId: bank.id, title: title.trim() || bank.title, sections, minutes, entryWindowSec, ...(who === "students" ? { selectedCodes: chosen } : {}) } }); setViewTest(created.id); setCreating(false); setBankId(""); setTitle(""); setSections([]); setPicked([]); setWho("sections"); }, who === "students" ? "Quiz started for the selected students only." : "Quiz started. Students of the chosen sections can open it now."); }}>
+            const created = await start({ data: { ...cred, bankId: bank.id, title: title.trim() || bank.title, sections, minutes, entryWindowSec, ...(extras.length ? { extraBankIds: extras } : {}), ...(who === "students" ? { selectedCodes: chosen } : {}) } }); setViewTest(created.id); setCreating(false); setBankId(""); setExtraBanks([]); setTitle(""); setSections([]); setPicked([]); setWho("sections"); }, who === "students" ? "Quiz started for the selected students only." : "Quiz started. Students of the chosen sections can open it now."); }}>
           <label className="block text-xs text-muted-foreground">Question bank
             <select className="field mt-1" value={bankId} onChange={(e) => { setBankId(e.target.value); setTitle(usable.find((b) => b.id === e.target.value)?.title ?? ""); }} required>
               <option value="">Choose one of your banks</option>
@@ -68,6 +70,19 @@ export function TeacherQuizzes({ auth, banks }: { auth: Auth; banks: Bank[] }) {
             </select>
           </label>
           {!usable.length && <p className="text-xs text-warning">Upload a paper under “Question banks” first.</p>}
+          {bank && <div className="space-y-2 rounded-xl border border-border bg-secondary/30 p-2">
+            <p className="text-xs text-muted-foreground">Different papers for the same test (optional, up to {QUIZ_MAX_PAPERS}). Each student gets one paper, mixed automatically, so neighbours do not sit the same questions. All papers must be {bank.subject} with the same total marks.</p>
+            {extraBanks.map((id, i) => <div key={i} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
+              <label className="block min-w-0 text-xs text-muted-foreground">Paper {i + 2}
+                <select className="field mt-1" value={id} onChange={(e) => setExtraBanks(extraBanks.map((x, j) => (j === i ? e.target.value : x)))}>
+                  <option value="">Choose a bank</option>
+                  {usable.filter((b) => b.subject === bank.subject && b.id !== bankId && (b.id === id || !extraBanks.includes(b.id))).map((b) => <option key={b.id} value={b.id}>{b.title} · {b.questions.length} Q</option>)}
+                </select>
+              </label>
+              <Btn type="button" variant="ghost" title={`Remove paper ${i + 2}`} aria-label={`Remove paper ${i + 2}`} onClick={() => setExtraBanks(extraBanks.filter((_, j) => j !== i))}><X className="h-4 w-4" /></Btn>
+            </div>)}
+            {extraBanks.length < QUIZ_MAX_PAPERS - 1 && <Btn type="button" variant="ghost" className="py-1 text-xs" onClick={() => setExtraBanks([...extraBanks, ""])}><Plus className="h-3.5 w-3.5" />Add another paper</Btn>}
+          </div>}
           <label className="block text-xs text-muted-foreground">Quiz name<input className="field mt-1" value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Chapter 3 quiz" /></label>
           <div className="text-xs text-muted-foreground">Sections that may take it ({data.stream})
             <div className="mt-1 flex flex-wrap gap-2">
@@ -135,7 +150,7 @@ export function TeacherQuizzes({ auth, banks }: { auth: Auth; banks: Bank[] }) {
                 </li>)}</ul>
               </section>}
               <label className="mb-3 flex items-center gap-2 text-sm"><input type="checkbox" aria-label={`Select ${q.title} for Excel`} checked={selected.includes(q.id)} onChange={(e) => setSelected(e.target.checked ? [...selected, q.id] : selected.filter((id) => id !== q.id))} />Select for Excel</label>
-              <div className="mb-3 text-xs text-muted-foreground">{q.subject} · Grade {q.sections.join(", ")}{q.selectedCount !== null ? ` · ${q.selectedCount} selected student(s)` : ""} · {q.count} Q · {q.marks} marks · {q.minutes} min · {new Date(q.createdAt).toLocaleString()}</div>
+              <div className="mb-3 text-xs text-muted-foreground">{q.subject} · Grade {q.sections.join(", ")}{q.selectedCount !== null ? ` · ${q.selectedCount} selected student(s)` : ""} · {q.papers > 1 ? `${q.papers} papers · ` : ""}{q.count} Q · {q.marks} marks · {q.minutes} min · {new Date(q.createdAt).toLocaleString()}</div>
               {q.status === "live" && q.attempts.some((a) => a.status === "in_progress") && <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-primary/30 bg-primary/5 p-2">
                 <span className="flex items-center gap-1.5 text-xs font-semibold text-primary"><Timer className="h-3.5 w-3.5" />Extra time for everyone writing</span>
                 {QUIZ_EXTEND_MINUTES.map((m) => <Btn key={m} variant="ghost" className="px-2.5 py-1 text-xs" disabled={busy} onClick={() => run(() => extend({ data: { ...cred, quizId: q.id, studentCode: null, minutes: m } }), `+${m} minutes added for every student still writing.`)}>+{m} min</Btn>)}
@@ -170,7 +185,7 @@ export function TeacherQuizzes({ auth, banks }: { auth: Auth; banks: Bank[] }) {
                   const pct = a.total ? Math.round((a.score ?? 0) * 100 / a.total) : null;
                   return <tr key={a.code} className="border-t border-border">
                     <td className="p-2 font-mono text-xs text-muted-foreground">{i + 1}</td>
-                    <td className="p-2"><div className="break-words">{a.name}</div><div className="font-mono text-xs text-muted-foreground">{a.code}</div></td>
+                    <td className="p-2"><div className="break-words">{a.name}</div><div className="font-mono text-xs text-muted-foreground">{a.code}{q.papers > 1 ? ` · Paper ${a.paper}` : ""}</div></td>
                     <td className="p-2">{a.section}</td>
                     <td className="p-2 text-xs">{a.status === "in_progress" ? <span className="flex flex-wrap items-center gap-1.5 text-primary">writing · {fmt(a.secondsLeft)} left · {a.violations} warn{q.status === "live" && QUIZ_EXTEND_MINUTES.map((m) => <Btn key={m} variant="ghost" className="px-1.5 py-0.5 text-[11px]" aria-label={`Add ${m} minutes for ${a.name}`} disabled={busy} onClick={() => run(() => extend({ data: { ...cred, quizId: q.id, studentCode: a.code, minutes: m } }), `+${m} minutes for ${a.name}.`)}>+{m}</Btn>)}</span>
                       : a.status === "blocked" ? <span className="flex flex-wrap items-center gap-2 text-destructive">blocked{q.status === "live" && <Btn variant="ghost" className="px-2 py-0.5 text-xs" disabled={busy} onClick={() => run(() => readmit({ data: { ...cred, quizId: q.id, studentCode: a.code } }), `${a.name} re-admitted with the time they had left.`)}><UserCheck className="h-3.5 w-3.5" />Re-admit</Btn>}</span>
@@ -187,7 +202,7 @@ export function TeacherQuizzes({ auth, banks }: { auth: Auth; banks: Bank[] }) {
                 <button type="button" onClick={() => setOpenQs(openQs === q.id ? null : q.id)} className="flex w-full items-center gap-2 text-sm font-semibold"><Award className="h-4 w-4 text-primary" />Questions &amp; bonus marks{q.bonus.length ? <span className="rounded-full border border-accent/50 px-2 text-xs text-accent">{q.bonus.length} awarded</span> : null}<ChevronDown className={`ml-auto h-4 w-4 transition ${openQs === q.id ? "rotate-180" : ""}`} /></button>
                 {openQs === q.id && <ol className="mt-3 space-y-2">{q.questions.map((x) => { const on = q.bonus.includes(x.id); return (
                   <li key={x.id} className={`grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2 rounded-xl border p-2 ${on ? "border-accent/50 bg-accent/5" : "border-border"}`}>
-                    <div className="min-w-0 text-sm"><div className="text-xs text-muted-foreground">Q{x.n} · {x.marks} mark(s) · key: {String.fromCharCode(65 + x.answer)} · {x.attempted ? `${x.right}/${x.attempted} right` : "no answers yet"}</div><div className="line-clamp-2 break-words"><MathText text={x.text} /></div></div>
+                    <div className="min-w-0 text-sm"><div className="text-xs text-muted-foreground">{q.papers > 1 ? `Paper ${x.paper} · ` : ""}Q{x.n} · {x.marks} mark(s) · key: {String.fromCharCode(65 + x.answer)} · {x.attempted ? `${x.right}/${x.attempted} right` : "no answers yet"}</div><div className="line-clamp-2 break-words"><MathText text={x.text} /></div></div>
                     <Btn variant={on ? "accent" : "ghost"} className="shrink-0 px-2 py-1 text-xs" disabled={busy} title={on ? "Remove the bonus" : "Give full marks for this question to everyone who sat the test"} onClick={() => run(() => award({ data: { ...cred, quizId: q.id, questionId: x.id, ...(on ? { undo: true } : {}) } }), on ? `Bonus removed from Q${x.n}; marks recalculated.` : `Full marks for Q${x.n} given to everyone who sat the test.`)}><Award className="h-3.5 w-3.5" />{on ? "Awarded" : "Award mark"}</Btn>
                   </li>
                 ); })}</ol>}

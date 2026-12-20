@@ -28,3 +28,29 @@ export function quizScore(questions: { id: string; answer: number; marks: number
   return { score, total };
 }
 export const QUIZ_EXTEND_MINUTES = [5, 10] as const;
+/** One class test may carry up to 4 different papers of the same subject, mixed across students. */
+export const QUIZ_MAX_PAPERS = 4;
+export type QuizPaper<Q> = { questions: Q[]; given: string | null };
+/** Paper 0 is the test's own paper; extra papers follow in the order the teacher picked them. */
+export function quizPapers<Q>(quiz: { questions: unknown; given: string | null; extra_papers?: unknown }): QuizPaper<Q>[] {
+  const extra = Array.isArray(quiz.extra_papers) ? quiz.extra_papers as { questions?: unknown; given?: string | null }[] : [];
+  return [{ questions: quiz.questions as Q[], given: quiz.given }, ...extra.map((p) => ({ questions: (Array.isArray(p.questions) ? p.questions : []) as Q[], given: p.given ?? null }))];
+}
+/** A student keeps the paper saved on their attempt; an unknown number falls back to the main paper. */
+export function paperAt<Q>(papers: QuizPaper<Q>[], paper: number): QuizPaper<Q> {
+  const first = papers[0];
+  if (!first) throw new Error("This test has no paper.");
+  return papers[paper] ?? first;
+}
+/** The next student gets the paper fewest students hold so far (lowest number on a tie), so papers stay evenly mixed. */
+export function nextPaper(paperCount: number, given: readonly number[]) {
+  let best = 0, least = Infinity;
+  for (let p = 0; p < paperCount; p++) {
+    const n = given.filter((g) => g === p).length;
+    if (n < least) { least = n; best = p; }
+  }
+  return best;
+}
+/** Copied banks share question ids, so extra papers get their own ids: bonus marks and reports then touch one paper only. */
+export const paperQuestionId = (paper: number, id: string) => (paper === 0 ? id : `p${paper + 1}-${id}`.slice(0, 60));
+export const totalMarks = (questions: { marks: number }[]) => questions.reduce((s, q) => s + q.marks, 0);

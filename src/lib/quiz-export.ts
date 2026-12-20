@@ -18,8 +18,11 @@ export function marksColumnsForRound<T extends { kind: Exclude<MarksCategory, "a
   return round === "all" ? inCategory : inCategory.filter((c) => c.kind === "exam" && c.round === round);
 }
 
-type Attempt = { code: string; name: string; section: string; status: string; score: number | null; total: number | null; submittedAt: string | null };
-export type ExportQuiz = { id: string; title: string; subject: string; createdAt: string; marks: number; attempts: Attempt[] };
+type Attempt = { code: string; name: string; section: string; status: string; score: number | null; total: number | null; submittedAt: string | null; paper?: number };
+export type ExportQuiz = { id: string; title: string; subject: string; createdAt: string; marks: number; attempts: Attempt[]; papers?: number };
+
+/** Tests with several papers also list which paper each student sat. */
+const many = (q: ExportQuiz) => (q.papers ?? 1) > 1;
 
 export function quizWorkbook(quizzes: ExportQuiz[]) {
   const workbook = XLSX.utils.book_new();
@@ -35,10 +38,10 @@ export function quizWorkbook(quizzes: ExportQuiz[]) {
   ]), "Selected tests summary");
   quizzes.forEach((q, i) => {
     const rows = q.attempts.map((a) => [a.code, a.name, a.section, a.status === "submitted" ? a.score ?? "" : "", q.marks,
-      a.status === "submitted" && a.total ? Math.round((a.score ?? 0) * 100 / a.total) : "", a.status, a.submittedAt ?? ""]);
+      a.status === "submitted" && a.total ? Math.round((a.score ?? 0) * 100 / a.total) : "", a.status, a.submittedAt ?? "", ...(many(q) ? [a.paper ? `Paper ${a.paper}` : ""] : [])]);
     XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
       [q.title, q.subject, q.createdAt],
-      ["Student ID", "Full name", "Section", "Score", "Total", "Percentage", "Status", "Completed at"], ...rows,
+      ["Student ID", "Full name", "Section", "Score", "Total", "Percentage", "Status", "Completed at", ...(many(q) ? ["Paper"] : [])], ...rows,
     ]), `Test ${i + 1}`);
   });
   return workbook;

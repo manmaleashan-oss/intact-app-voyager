@@ -5,7 +5,7 @@ import { readmitDeadline, remainingSeconds, mergeAnswers, HELP_COOLDOWN_SEC } fr
 import { shuffle } from "@/lib/identity";
 import { groupByPassage } from "@/lib/paper";
 import { syncPlan } from "@/lib/room-rules";
-import { canTakeQuiz, classLabel, quizScore, QUIZ_EXTEND_MINUTES, quizShouldBlock, QUIZ_MAX_MINUTES, QUIZ_MIN_MINUTES, QUIZ_MAX_QUESTIONS, QUIZ_ENTRY_SECONDS, quizEntryState } from "@/lib/quiz-rules";
+import { canTakeQuiz, classLabel, quizScore, QUIZ_EXTEND_MINUTES, quizShouldBlock, QUIZ_MAX_MINUTES, QUIZ_MIN_MINUTES, QUIZ_MAX_QUESTIONS, QUIZ_ENTRY_SECONDS, quizEntryState, QUIZ_MAX_PAPERS, quizPapers, paperAt, nextPaper, paperQuestionId, totalMarks } from "@/lib/quiz-rules";
 import { teacher, student, requireExamDevice, figureLinks, validateRoomEntry, issueOfflineReceipt, type Question } from "@/lib/exam.functions";
 
 async function admin() {
@@ -16,8 +16,10 @@ const now = () => new Date().toISOString();
 const pass = z.string().min(1).max(200);
 const tid = z.string().max(30);
 const who = z.object({ name: z.string().min(1).max(100), id: z.string().min(3).max(30), token: z.string().uuid() });
-type Quiz = { id: string; teacher_id: string; subject: string; title: string; stream: string; sections: string[]; duration_sec: number; questions: unknown; given: string | null; status: string; results_released: boolean; created_at: string; closed_at: string | null; entry_window_sec: number | null; selected_codes: string[] | null; bonus_questions: string[] };
+type Quiz = { id: string; teacher_id: string; subject: string; title: string; stream: string; sections: string[]; duration_sec: number; questions: unknown; given: string | null; status: string; results_released: boolean; created_at: string; closed_at: string | null; entry_window_sec: number | null; selected_codes: string[] | null; bonus_questions: string[]; extra_papers: unknown };
 const qs = (q: Quiz) => q.questions as Question[];
+/** The questions of the paper a student was given (0 = the main paper). */
+const qsOf = (q: Quiz, paper: number) => paperAt(quizPapers<Question>(q), paper).questions;
 
 /** Marks and closes every running attempt whose time is up (or whose quiz was closed). */
 async function settle(quizzes: Quiz[]) {
@@ -26,19 +28,19 @@ async function settle(quizzes: Quiz[]) {
   const byId = new Map(quizzes.map((q) => [q.id, q]));
   const closedIds = quizzes.filter((q) => q.status !== "live").map((q) => q.id);
   const liveIds = quizzes.filter((q) => q.status === "live").map((q) => q.id);
-  const expired: { id: string; quiz_id: string; answers: unknown }[] = [];
+  const expired: { id: string; quiz_id: string; answers: unknown; paper: number }[] = [];
   if (closedIds.length) {
-    const { data } = await sb.from("quiz_attempts").select("id,quiz_id,answers").in("quiz_id", closedIds).eq("status", "in_progress");
+    const { data } = await sb.from("quiz_attempts").select("id,quiz_id,answers,paper").in("quiz_id", closedIds).eq("status", "in_progress");
     if (data) expired.push(...data);
   }
   if (liveIds.length) {
-    const { data } = await sb.from("quiz_attempts").select("id,quiz_id,answers").in("quiz_id", liveIds).eq("status", "in_progress").lte("deadline_at", now());
+    const { data } = await sb.from("quiz_attempts").select("id,quiz_id,answers,paper").in("quiz_id", liveIds).eq("status", "in_progress").lte("deadline_at", now());
     if (data) expired.push(...data);
   }
   for (const a of expired) {
     const q = byId.get(a.quiz_id);
     if (!q) continue;
-    const { score, total } = quizScore(qs(q), a.answers as Record<string, number>, q.bonus_questions);
+    const { score, total } = quizScore(qsOf(q, a.paper), a.answers as Record<string, number>, q.bonus_questions);
     await sb.from("quiz_attempts").update({ status: "submitted", score, total, submitted_at: now() }).eq("id", a.id).eq("status", "in_progress");
   }
 }
@@ -69,11 +71,12 @@ export const teacherQuizzes = createServerFn({ method: "POST" })
         requests: (requests ?? []).filter((r) => r.quiz_id === q.id),
         selectedCount: q.selected_codes?.length ?? null,
         bonus: q.bonus_questions,
-        questions: qs(q).map((x, i) => {
-          const done = (attempts ?? []).filter((a) => a.quiz_id === q.id && a.status !== "in_progress");
+        papers: quizPapers<Question>(q).length,
+        questions: quizPapers<Question>(q).flatMap((paper, pi) => paper.questions.map((x, i) => {
+          const done = (attempts ?? []).filter((a) => a.quiz_id === q.id && a.status !== "in_progress" && a.paper === pi);
           const right = done.filter((a) => (a.answers as Record<string, number>)[x.id] === x.answer).length;
-          return { id: x.id, n: i + 1, text: x.text, marks: x.marks, options: x.options, answer: x.answer, right, attempted: done.length };
-        }),
+          return { id: x.id, n: i + 1, paper: pi + 1, text: x.text, marks: x.marks, options: x.options, answer: x.answer, right, attempted: done.length };
+        })),
         id: q.id, title: q.title, subject: q.subject, sections: q.sections, minutes: Math.round(q.duration_sec / 60), count: qs(q).length,
         entryWindowSec: q.entry_window_sec,
         lateStudents: q.status === "live" && quizEntryState(q.created_at, q.entry_window_sec, Date.now()).locked
@@ -81,7 +84,7 @@ export const teacherQuizzes = createServerFn({ method: "POST" })
         marks: qs(q).reduce((s, x) => s + x.marks, 0), status: q.status, released: q.results_released, createdAt: q.created_at,
         attempts: (attempts ?? []).filter((a) => a.quiz_id === q.id).map((a) => {
           const p = who.get(a.student_code);
-          return { code: a.student_code, name: p?.full_name ?? a.student_code, section: p ? classLabel(p.grade, p.section) : "", status: a.status, score: a.score, total: a.total, violations: a.violations, submittedAt: a.submitted_at, secondsLeft: a.status === "in_progress" ? remainingSeconds(a.deadline_at) : 0 };
+          return { paper: a.paper + 1, code: a.student_code, name: p?.full_name ?? a.student_code, section: p ? classLabel(p.grade, p.section) : "", status: a.status, score: a.score, total: a.total, violations: a.violations, submittedAt: a.submitted_at, secondsLeft: a.status === "in_progress" ? remainingSeconds(a.deadline_at) : 0 };
         }).sort((a, b) => (b.total ? (b.score ?? 0) / b.total : -1) - (a.total ? (a.score ?? 0) / a.total : -1)),
       })),
     };
@@ -93,6 +96,7 @@ export const teacherStartQuiz = createServerFn({ method: "POST" })
     sections: z.array(z.string().regex(/^\d{1,2}[A-Z]{1,2}$/)).min(1).max(20), minutes: z.number().int().min(QUIZ_MIN_MINUTES).max(QUIZ_MAX_MINUTES),
     entryWindowSec: z.number().int().min(60).max(7200).nullable().optional(),
     selectedCodes: z.array(z.string().max(30)).min(1).max(300).optional(),
+    extraBankIds: z.array(z.string().uuid()).max(QUIZ_MAX_PAPERS - 1).optional(),
   }).parse(d))
   .handler(async ({ data }) => {
     const t = await teacher(data.passcode, data.teacherId);
@@ -102,6 +106,23 @@ export const teacherStartQuiz = createServerFn({ method: "POST" })
     const questions = bank.questions as Question[];
     if (!questions.length) throw new Error("This question bank has no questions yet.");
     if (questions.length > QUIZ_MAX_QUESTIONS) throw new Error(`A class quiz can have at most ${QUIZ_MAX_QUESTIONS} questions.`);
+    // Up to three more papers of the same subject; each student is given one of them.
+    const extraIds = data.extraBankIds ?? [];
+    if (new Set([bank.id, ...extraIds]).size !== extraIds.length + 1) throw new Error("Choose a different question bank for each paper.");
+    const extraPapers: { bank_id: string; questions: Question[]; given: string | null }[] = [];
+    if (extraIds.length) {
+      const { data: more } = await sb.from("question_banks").select("*").in("id", extraIds).eq("teacher_id", t.id).neq("status", "archived");
+      for (const [i, id] of extraIds.entries()) {
+        const b = (more ?? []).find((x) => x.id === id);
+        if (!b) throw new Error("Question bank not found.");
+        const list = b.questions as Question[];
+        if (b.subject !== bank.subject) throw new Error(`Paper ${i + 2} must be the same subject as paper 1 (${bank.subject}).`);
+        if (!list.length) throw new Error(`Paper ${i + 2} has no questions yet.`);
+        if (list.length > QUIZ_MAX_QUESTIONS) throw new Error(`A class quiz can have at most ${QUIZ_MAX_QUESTIONS} questions.`);
+        if (totalMarks(list) !== totalMarks(questions)) throw new Error(`Paper ${i + 2} has ${totalMarks(list)} marks but paper 1 has ${totalMarks(questions)}. All papers must have the same total marks.`);
+        extraPapers.push({ bank_id: b.id, questions: list.map((x) => ({ ...x, id: paperQuestionId(i + 1, x.id) })), given: b.given });
+      }
+    }
     const stream = teacherStream(t.stream, t.id);
     const { data: roster } = await sb.from("school_roster").select("grade,section").eq("kind", "student").eq("stream", stream);
     const allowed = new Set((roster ?? []).filter((r) => r.section).map((r) => classLabel(r.grade, r.section)));
@@ -117,7 +138,7 @@ export const teacherStartQuiz = createServerFn({ method: "POST" })
       if (ok.length !== codes.length) throw new Error("Pick only verified students from the chosen sections.");
       selected = codes;
     }
-    const { data: row, error } = await sb.from("class_quizzes").insert({ teacher_id: t.id, bank_id: bank.id, subject: bank.subject, title: data.title, stream, sections, duration_sec: data.minutes * 60, questions, given: bank.given, entry_window_sec: entryWindow, selected_codes: selected }).select("id").single();
+    const { data: row, error } = await sb.from("class_quizzes").insert({ teacher_id: t.id, bank_id: bank.id, subject: bank.subject, title: data.title, stream, sections, duration_sec: data.minutes * 60, questions, given: bank.given, entry_window_sec: entryWindow, selected_codes: selected, extra_papers: extraPapers }).select("id").single();
     if (error || !row) throw new Error("Could not start the quiz.");
     return { id: row.id };
   });
@@ -239,13 +260,13 @@ export const teacherQuizAward = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => z.object({ passcode: pass, teacherId: tid, quizId: z.string().uuid(), questionId: z.string().max(60), undo: z.boolean().optional() }).parse(d))
   .handler(async ({ data }) => {
     const { sb, q } = await ownQuiz(data.passcode, data.teacherId, data.quizId);
-    if (!qs(q).some((x) => x.id === data.questionId)) throw new Error("Question not found.");
+    if (!quizPapers<Question>(q).some((p) => p.questions.some((x) => x.id === data.questionId))) throw new Error("Question not found.");
     const bonus = data.undo ? q.bonus_questions.filter((id) => id !== data.questionId) : [...new Set([...q.bonus_questions, data.questionId])];
     const { error } = await sb.from("class_quizzes").update({ bonus_questions: bonus }).eq("id", q.id);
     if (error) throw new Error("Could not award the marks.");
-    const { data: done } = await sb.from("quiz_attempts").select("id,answers").eq("quiz_id", q.id).neq("status", "in_progress");
+    const { data: done } = await sb.from("quiz_attempts").select("id,answers,paper").eq("quiz_id", q.id).neq("status", "in_progress");
     for (const a of done ?? []) {
-      const { score, total } = quizScore(qs(q), a.answers as Record<string, number>, bonus);
+      const { score, total } = quizScore(qsOf(q, a.paper), a.answers as Record<string, number>, bonus);
       await sb.from("quiz_attempts").update({ score, total }).eq("id", a.id);
     }
     return { ok: true, updated: done?.length ?? 0 };
@@ -277,8 +298,8 @@ export const studentQuizList = createServerFn({ method: "POST" })
     });
   });
 
-async function paperOf(q: Quiz, code: string) {
-  const ordered = shuffle(groupByPassage(qs(q)), code + q.id).flat();
+async function paperOf(q: Quiz, code: string, paper: number) {
+  const ordered = shuffle(groupByPassage(qsOf(q, paper)), code + q.id).flat();
   const links = await figureLinks(ordered.map((x) => x.figure), q.teacher_id);
   return ordered.map((x) => ({
     id: x.id, text: x.text, marks: x.marks, passage: x.passage ?? null, figureUrl: x.figure ? links[x.figure] ?? null : null,
@@ -298,7 +319,14 @@ export const studentQuizOpen = createServerFn({ method: "POST" })
     if (!a) {
       if (q.status !== "live") throw new Error("This quiz is closed.");
       await validateRoomEntry(st, data.room, false);
-      const ins = await sb.from("quiz_attempts").insert({ quiz_id: q.id, student_code: st.student_code, deadline_at: new Date(Date.now() + q.duration_sec * 1000).toISOString(), last_seen_at: now() }).select("*").single();
+      // With several papers, the student gets the one fewest classmates hold; it then stays on the attempt for good.
+      const paperCount = quizPapers<Question>(q).length;
+      let paper = 0;
+      if (paperCount > 1) {
+        const { data: held } = await sb.from("quiz_attempts").select("paper").eq("quiz_id", q.id);
+        paper = nextPaper(paperCount, (held ?? []).map((x) => x.paper));
+      }
+      const ins = await sb.from("quiz_attempts").insert({ quiz_id: q.id, student_code: st.student_code, paper, deadline_at: new Date(Date.now() + q.duration_sec * 1000).toISOString(), last_seen_at: now() }).select("*").single();
       if (ins.error) {
         const again = await sb.from("quiz_attempts").select("*").eq("quiz_id", q.id).eq("student_code", st.student_code).single();
         if (!again.data) throw new Error(ins.error.message.includes("Late entry") ? "Late entry locked. Ask your teacher to permit entry." : "Could not start the quiz.");
@@ -306,7 +334,7 @@ export const studentQuizOpen = createServerFn({ method: "POST" })
       } else a = ins.data;
     }
     const { data: cfg } = await sb.from("exam_settings").select("expected_concurrency,traffic_paused").eq("id", 1).maybeSingle();
-    return { offlineReceipt: await issueOfflineReceipt("quiz", a, st.student_code, data.token), trafficPaused: !!cfg?.traffic_paused, sync: syncPlan(cfg?.expected_concurrency ?? null), attemptId: a.id, currentQuestion: a.current_question, pauseReason: null as string | null, paused: false, attemptStatus: a.status, answers: a.answers as Record<string, number>, violations: a.violations, secondsLeft: a.status === "in_progress" ? remainingSeconds(a.deadline_at) : 0, examLive: q.status === "live", title: q.title, subject: q.subject, given: q.given, practice: false, paper: await paperOf(q, st.student_code) };
+    return { offlineReceipt: await issueOfflineReceipt("quiz", a, st.student_code, data.token), trafficPaused: !!cfg?.traffic_paused, sync: syncPlan(cfg?.expected_concurrency ?? null), attemptId: a.id, currentQuestion: a.current_question, pauseReason: null as string | null, paused: false, attemptStatus: a.status, answers: a.answers as Record<string, number>, violations: a.violations, secondsLeft: a.status === "in_progress" ? remainingSeconds(a.deadline_at) : 0, examLive: q.status === "live", title: q.title, subject: q.subject, given: paperAt(quizPapers<Question>(q), a.paper).given, practice: false, paper: await paperOf(q, st.student_code, a.paper) };
   });
 
 export const studentQuizSync = createServerFn({ method: "POST" })
@@ -327,7 +355,7 @@ export const studentQuizSync = createServerFn({ method: "POST" })
     if (a.status !== "in_progress") return { ...base, status: a.status, violations: a.violations, secondsLeft: 0, timeUp: false };
     const mergedAnswers = mergeAnswers(a.answers as Record<string, number>, data.answers);
     const violations = Math.max(a.violations + (data.violation ? 1 : 0), data.localViolations ?? 0);
-    const { score, total } = quizScore(qs(q), mergedAnswers, q.bonus_questions);
+    const { score, total } = quizScore(qsOf(q, a.paper), mergedAnswers, q.bonus_questions);
     if (quizShouldBlock(violations)) {
       await sb.from("quiz_attempts").update({ status: "blocked", answers: mergedAnswers, violations, score, total, submitted_at: now(), blocked_at: now() }).eq("id", a.id).eq("status", "in_progress");
       return { ...base, status: "blocked", violations, secondsLeft: left, timeUp: false };
@@ -351,9 +379,9 @@ export const studentQuizReview = createServerFn({ method: "POST" })
     const sb = await admin();
     const { data: a } = await sb.from("quiz_attempts").select("*").eq("quiz_id", q.id).eq("student_code", st.student_code).maybeSingle();
     if (!a || a.status === "in_progress") throw new Error("You have no finished attempt for this quiz.");
-    const paper = await paperOf(q, st.student_code);
-    const correct = Object.fromEntries(qs(q).map((x) => [x.id, x.answer]));
-    const notes = Object.fromEntries(qs(q).filter((x) => x.unit || x.explanation).map((x) => [x.id, { unit: x.unit ?? "", explanation: x.explanation ?? "" }]));
+    const paper = await paperOf(q, st.student_code, a.paper);
+    const correct = Object.fromEntries(qsOf(q, a.paper).map((x) => [x.id, x.answer]));
+    const notes = Object.fromEntries(qsOf(q, a.paper).filter((x) => x.unit || x.explanation).map((x) => [x.id, { unit: x.unit ?? "", explanation: x.explanation ?? "" }]));
     return { title: q.title, subject: q.subject, notes, studentName: st.full_name, studentCode: st.student_code, section: `${st.grade}${st.section}`, score: a.score ?? 0, total: a.total ?? 0, blocked: a.status === "blocked", answers: a.answers as Record<string, number>, correct, paper };
   });
 
@@ -364,9 +392,9 @@ export const studentQuizRequest = createServerFn({ method: "POST" })
     const st = await student(data);
     const q = await quizFor(st, data.quizId);
     const sb = await admin();
-    const { data: a } = await sb.from("quiz_attempts").select("status,deadline_at").eq("quiz_id", q.id).eq("student_code", st.student_code).maybeSingle();
+    const { data: a } = await sb.from("quiz_attempts").select("status,deadline_at,paper").eq("quiz_id", q.id).eq("student_code", st.student_code).maybeSingle();
     if (!a || a.status !== "in_progress" || q.status !== "live" || remainingSeconds(a.deadline_at) <= 0) throw new Error("Requests can only be sent during your test.");
-    const question = qs(q).find((x) => x.id === data.questionId);
+    const question = qsOf(q, a.paper).find((x) => x.id === data.questionId);
     if (!question) throw new Error("Question not found.");
     const { data: recent } = await sb.from("quiz_requests").select("id").eq("quiz_id", q.id).eq("student_code", st.student_code).eq("kind", data.kind).gte("created_at", new Date(Date.now() - HELP_COOLDOWN_SEC * 1000).toISOString()).limit(1);
     if (recent?.length) return { ok: true };

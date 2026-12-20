@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { teacherStream } from "@/lib/admin-rules";
-import { classLabel, quizScore } from "@/lib/quiz-rules";
+import { classLabel, quizScore, quizPapers, paperAt } from "@/lib/quiz-rules";
 import { teacher, type Question } from "@/lib/exam.functions";
 
 async function admin() {
@@ -23,7 +23,7 @@ export const teacherMarksTable = createServerFn({ method: "POST" })
     const subjects = t.subjects.length ? t.subjects : ["-"];
     const [{ data: people }, { data: quizzes }, { data: manual }, { data: banks }, { data: hidden }] = await Promise.all([
       sb.from("registered_students").select("student_code,full_name,grade,section").eq("stream", stream).eq("face_verified", true),
-      sb.from("class_quizzes").select("id,title,questions,bonus_questions,created_at").eq("teacher_id", t.id).order("created_at"),
+      sb.from("class_quizzes").select("id,title,questions,given,extra_papers,bonus_questions,created_at").eq("teacher_id", t.id).order("created_at"),
       sb.from("teacher_tests").select("*").eq("teacher_id", t.id).order("created_at"),
       sb.from("question_banks").select("id,title,questions").in("subject", subjects).eq("target_stream", stream),
       sb.from("exam_rounds").select("round").not("archived_at", "is", null),
@@ -51,12 +51,12 @@ export const teacherMarksTable = createServerFn({ method: "POST" })
     }
     const tests: MarksColumn[] = [];
     const quizIds = (quizzes ?? []).map((q) => q.id);
-    const { data: qa } = quizIds.length ? await sb.from("quiz_attempts").select("quiz_id,student_code,answers,status").in("quiz_id", quizIds).neq("status", "in_progress") : { data: [] };
+    const { data: qa } = quizIds.length ? await sb.from("quiz_attempts").select("quiz_id,student_code,answers,status,paper").in("quiz_id", quizIds).neq("status", "in_progress") : { data: [] };
     for (const q of quizzes ?? []) {
       const key = `quiz:${q.id}`; const qs = q.questions as Question[];
       tests.push({ key, kind: "quiz", label: "", title: q.title, max: qs.reduce((s, x) => s + x.marks, 0), createdAt: q.created_at, testId: q.id });
       marks[key] = {};
-      for (const a of (qa ?? []).filter((x) => x.quiz_id === q.id && codes.has(x.student_code))) marks[key]![a.student_code] = quizScore(qs, a.answers as Record<string, number>, q.bonus_questions).score;
+      for (const a of (qa ?? []).filter((x) => x.quiz_id === q.id && codes.has(x.student_code))) marks[key]![a.student_code] = quizScore(paperAt(quizPapers<Question>(q), a.paper).questions, a.answers as Record<string, number>, q.bonus_questions).score;
     }
     const manualIds = (manual ?? []).map((m) => m.id);
     const { data: mm } = manualIds.length ? await sb.from("teacher_test_marks").select("test_id,student_code,mark").in("test_id", manualIds) : { data: [] };

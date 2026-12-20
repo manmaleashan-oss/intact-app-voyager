@@ -22,6 +22,7 @@ export type Database = {
           created_at: string
           duration_sec: number
           entry_window_sec: number | null
+          extra_papers: NonNullable<Json>
           given: string | null
           id: string
           questions: NonNullable<Json>
@@ -42,6 +43,7 @@ export type Database = {
           created_at?: string
           duration_sec?: number
           entry_window_sec?: number | null
+          extra_papers?: NonNullable<Json>
           given?: string | null
           id?: string
           questions?: NonNullable<Json>
@@ -61,6 +63,7 @@ export type Database = {
           created_at?: string
           duration_sec?: number
           entry_window_sec?: number | null
+          extra_papers?: NonNullable<Json>
           given?: string | null
           id?: string
           questions?: NonNullable<Json>
@@ -505,6 +508,7 @@ export type Database = {
           deadline_at: string
           id: string
           last_seen_at: string | null
+          paper: number
           quiz_id: string
           score: number | null
           started_at: string
@@ -522,6 +526,7 @@ export type Database = {
           deadline_at: string
           id?: string
           last_seen_at?: string | null
+          paper?: number
           quiz_id: string
           score?: number | null
           started_at?: string
@@ -538,6 +543,7 @@ export type Database = {
           deadline_at?: string
           id?: string
           last_seen_at?: string | null
+          paper?: number
           quiz_id?: string
           score?: number | null
           started_at?: string

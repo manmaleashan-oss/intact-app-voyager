@@ -10,3 +10,4 @@
 - [x] Desktop app: stop false offline flags from blocking online submission
 - [x] Saved papers no longer stick on "pending upload" when the device clock is wrong or the school already has the result
 - [x] Desktop app: round icon, logo on the start screen (electron/icon.png, icon.ico)
+- [x] Class tests: up to 4 papers per test, mixed across students (teacher Add Test)
