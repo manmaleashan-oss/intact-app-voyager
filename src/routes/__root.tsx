@@ -4,6 +4,7 @@ import {
   Link,
   createRootRouteWithContext,
   useRouter,
+  useRouterState,
   HeadContent,
   Scripts,
   type ErrorComponentProps,
@@ -114,9 +115,13 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   errorComponent: ErrorComponent,
 });
 
+const STAFF_PATHS = ["/it-admin", "/director", "/teacher"];
+
 function RootShell({ children }: { children: ReactNode }) {
+  // The class is in the HTML the server sends, so the deployment badge is hidden on staff pages before anything is drawn.
+  const staff = useRouterState({ select: (s) => STAFF_PATHS.some((p) => s.location.pathname === p || s.location.pathname.startsWith(`${p}/`)) });
   return (
-    <html lang="en">
+    <html lang="en" className={staff ? "staff-portal" : undefined}>
       <head>
         <HeadContent />
       </head>

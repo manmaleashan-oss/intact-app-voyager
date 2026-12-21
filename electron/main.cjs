@@ -7,7 +7,7 @@ const PORTAL = "https://intact-app-voyager.lovable.app/student";
 const ORIGIN = new URL(PORTAL).origin;
 const VERSION = "1.4";
 const ICON = path.join(__dirname, "icon.png");
-let win, splash, locked = false;
+let win, locked = false;
 const challenge = randomBytes(32).toString("hex");
 const trustedSender = e => e.sender === win?.webContents && e.senderFrame === win?.webContents.mainFrame && trustedUrl(e.senderFrame?.url, ORIGIN);
 function setLocked(on) {
@@ -22,12 +22,9 @@ function setLocked(on) {
     win.focus();
   } else globalShortcut.unregisterAll();
 }
-function showPortal() { if (!win || win.isDestroyed()) return; win.show(); if (splash && !splash.isDestroyed()) splash.close(); }
 function createWindow() {
-  splash = new BrowserWindow({ icon: ICON, width: 480, height: 320, resizable: false, autoHideMenuBar: true, title: "Starting BHSSS Exam", backgroundColor: "#0c1222", webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false } });
-  splash.removeMenu(); splash.loadFile(path.join(__dirname, "splash.html"));
-  win = new BrowserWindow({ icon: ICON, show: false, width: 1280, height: 820, autoHideMenuBar: true, title: "BHSSS Exam", backgroundColor: "#0c1222", webPreferences: { preload: path.join(__dirname,"preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false, spellcheck: false } });
-  splash.on("closed", () => { if (win && !win.isDestroyed() && !win.isVisible()) app.quit(); });
+  // One window, shown at once: the bundled start screen paints from disk, then the portal replaces it as soon as its first bytes arrive.
+  win = new BrowserWindow({ icon: ICON, width: 1280, height: 820, autoHideMenuBar: true, title: "BHSSS Exam", backgroundColor: "#0c1222", webPreferences: { preload: path.join(__dirname,"preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false, spellcheck: false } });
   win.removeMenu(); win.setContentProtection(true);
   const ua = win.webContents.getUserAgent().replace(/Electron\/\S+\s?/, "");
   win.webContents.setUserAgent(`${ua} BHSSSExamApp/${VERSION} BHSSSDesktop`);
@@ -39,14 +36,13 @@ function createWindow() {
   win.webContents.on("will-navigate", (e,url) => { if (!trustedUrl(url,ORIGIN)) { e.preventDefault(); if (!locked && /^https?:/.test(url)) shell.openExternal(url); } });
   win.webContents.on("will-redirect", (e,url) => { if (!trustedUrl(url,ORIGIN)) e.preventDefault(); });
   win.webContents.setWindowOpenHandler(({url}) => { if (!locked && /^https?:/.test(url)) shell.openExternal(url); return {action:"deny"}; });
-  win.webContents.on("did-finish-load", showPortal);
   win.webContents.on("did-fail-load", (_e,code,_d,_url,main) => {
     if (!main || code === -3) return;
     win.loadURL("data:text/html," + encodeURIComponent(`<body style="background:#0c1222;color:#f1f5f9;font-family:sans-serif;display:grid;place-items:center;height:100vh;margin:0;text-align:center"><div><h2>Could not reach the exam portal</h2><p>Check your internet connection, then try again.</p><button onclick="location.href='${PORTAL}'">Try again</button></div></body>`));
-    showPortal();
   });
   win.webContents.session.setPermissionRequestHandler((wc,perm,cb) => cb(wc === win.webContents && trustedUrl(wc.getURL(),ORIGIN) && ["fullscreen","media"].includes(perm)));
-  win.loadURL(PORTAL).catch(() => {});
+  const openPortal = () => { if (win && !win.isDestroyed()) win.loadURL(PORTAL).catch(() => {}); };
+  win.loadFile(path.join(__dirname, "splash.html")).then(openPortal, openPortal);
 }
 ipcMain.on("bh-lock", e => { if (trustedSender(e)) setLocked(true); });
 ipcMain.on("bh-unlock", e => { if (trustedSender(e)) setLocked(false); });

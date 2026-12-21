@@ -168,7 +168,7 @@ export const loginStudent = createServerFn({ method: "POST" })
       setCookie(PIN_GUARD_COOKIE, await signPinGuard(next, guardSecret), { httpOnly: true, sameSite: "lax", secure: secureCookie, path: "/", maxAge: 15 * 60 });
     };
 
-    const { data: row } = await sb.from("registered_students").select("*").eq("student_code", data.id.toUpperCase()).maybeSingle();
+    const { data: row } = await sb.from("registered_students").select("id,student_code,full_name,grade,section,stream,gender,photo_path,created_at,face_verified,session_token,results_pin_hash,web_bypass_until").eq("student_code", data.id.toUpperCase()).maybeSingle();
     const wrong = { ok: false as const, error: "Student ID or passcode is wrong." };
     const sameDevice = !!row && !!data.token && data.token === row.session_token;
     // Students sign in with their ID + the passcode they chose at registration; a reload on the same device reuses its session token.
@@ -191,8 +191,12 @@ export const loginStudent = createServerFn({ method: "POST" })
     // Verified Student ID + passcode always resumes smoothly; replacing session_token ensures only one active device at a time.
     const token = sameDevice && data.token ? data.token : crypto.randomUUID();
     const stamp = new Date().toISOString();
-    await sb.from("registered_students").update({ session_token: token, session_seen_at: stamp, last_ping_at: stamp, ...(data.client ? { client_kind: data.client.kind, client_version: data.client.version } : {}) }).eq("id", row.id);
-    return { ok: true as const, webBypassUntil: row.web_bypass_until, student: { ...(await toPublic(row)), sessionToken: token } };
+    // The session save and the photo link run together, so sign-in waits for one round trip instead of two.
+    const [profile] = await Promise.all([
+      toPublic(row),
+      sb.from("registered_students").update({ session_token: token, session_seen_at: stamp, last_ping_at: stamp, ...(data.client ? { client_kind: data.client.kind, client_version: data.client.version } : {}) }).eq("id", row.id),
+    ]);
+    return { ok: true as const, webBypassUntil: row.web_bypass_until, student: { ...profile, sessionToken: token } };
   });
 
 /** Keeps the student's sign-in active; reports when another device has taken over. */
