@@ -1,3 +1,4 @@
+import { serverCommand, timerTarget, type ServerCommand } from "@/lib/telegram-control";
 import { kioskCommandSchema, type KioskCommand } from "@/lib/kiosk-rules";
 import { ADMIN_MENU, ADMIN_PIN_MAX_FAILURES, ADMIN_PIN_LOCK_MIN, escapeHtml } from "@/lib/telegram-bot";
 import type { Tables } from "@/integrations/supabase/types";
@@ -8,7 +9,7 @@ export const TELEGRAM_ADMIN_ID = 7960720502;
 export const ADMIN_SESSION_MS = 15 * 60_000;
 const CONFIRM_MS = 2 * 60_000;
 type User = Tables<"telegram_users">;
-type State = { session: string; person?: { id: string; kind: BotPerson["kind"]; field?: PersonField }; pending?: { action: "reset" | "unbind" | "broadcast" | "edit" | "web" | "revoke" | "room" | "kiosk"; target: string; approval: string } };
+type State = { session: string; serverTarget?: string; person?: { id: string; kind: BotPerson["kind"]; field?: PersonField }; pending?: { action: "reset" | "unbind" | "broadcast" | "edit" | "web" | "revoke" | "room" | "kiosk" | "server"; target: string; approval: string } };
 type Patch = Partial<Pick<User, "state" | "state_data" | "pin_failures" | "pin_locked_until">>;
 export type AdminServices = {
   save: (patch: Patch) => Promise<void>;
@@ -27,14 +28,17 @@ export type AdminServices = {
   kioskStatus: (pinOnly: boolean) => Promise<string>;
   kioskPrepare: (command: KioskCommand) => Promise<{ approval: string; count: number }>;
   kioskApply: (approval: string) => Promise<{ changed: number; pin: string | null }>;
+  serverStatus: () => Promise<{ text: string; quizzes: { id: string; title: string }[] }>;
+  serverPrepare: (command: ServerCommand) => Promise<string>;
+  serverApply: (command: ServerCommand) => Promise<string>;
   status: () => Promise<string>;
   broadcast: (text: string) => Promise<{ sent: number; failed: number }>;
 };
-const keyboard = { keyboard: [[{ text: ADMIN_MENU.person }], [{ text: ADMIN_MENU.resetPin }, { text: ADMIN_MENU.unbind }], [{ text: ADMIN_MENU.webCode }, { text: ADMIN_MENU.roomCodes }], [{ text: ADMIN_MENU.pc }, { text: ADMIN_MENU.exitPin }], [{ text: ADMIN_MENU.examStatus }, { text: ADMIN_MENU.broadcast }], [{ text: ADMIN_MENU.exit }]], resize_keyboard: true };
+const keyboard = { keyboard: [[{ text: ADMIN_MENU.person }], [{ text: ADMIN_MENU.resetPin }, { text: ADMIN_MENU.unbind }], [{ text: ADMIN_MENU.webCode }, { text: ADMIN_MENU.roomCodes }], [{ text: ADMIN_MENU.pc }, { text: ADMIN_MENU.exitPin }], [{ text: ADMIN_MENU.examStatus }, { text: ADMIN_MENU.broadcast }], [{ text: ADMIN_MENU.serverStatus }, { text: ADMIN_MENU.traffic }], [{ text: ADMIN_MENU.timers }, { text: ADMIN_MENU.cohort }], [{ text: ADMIN_MENU.exit }]], resize_keyboard: true };
 const confirmKeyboard = { keyboard: [[{ text: "✅ Confirm" }, { text: "❌ Cancel" }], [{ text: ADMIN_MENU.exit }]], resize_keyboard: true };
 const cancelKeyboard = { keyboard: [[{ text: "❌ Cancel" }], [{ text: ADMIN_MENU.exit }]], resize_keyboard: true };
 const noKeyboard = { remove_keyboard: true };
-const adminCommand = /^\/(?:admin|pcstatus|pcfreeze|pcresume|pcnotice|pcexit|exitpin|rotateexitpin|person|webcode|revokeweb|roomcodes|rotateroom|reset|unbind|broadcast|adminstatus|lock|confirm|cancel)(?:\s|$)/i;
+const adminCommand = /^\/(?:admin|pcstatus|pcfreeze|pcresume|pcnotice|pcexit|exitpin|rotateexitpin|person|webcode|revokeweb|roomcodes|rotateroom|reset|unbind|broadcast|adminstatus|serverstatus|traffic|cohort|exampause|examresume|examextend|lock|confirm|cancel)(?:\s|$)/i;
 export const isAdminInput = (state: string, text: string) => state.startsWith("admin_") || state === "await_admin_pin" || adminCommand.test(text) || Object.values(ADMIN_MENU).includes(text as never);
 /** Everything typed at the PIN prompt is hidden, including slash-prefixed passwords. */
 export const hideAdminInput = (state: string, text: string) => state === "await_admin_pin" || /^\/admin\s+/i.test(text);
@@ -63,12 +67,13 @@ function readState(raw: User["state_data"]): State {
   const session = typeof raw["session"] === "string" ? raw["session"] : "";
   const selected = raw["person"];
   const base: State = { session };
+  if (timerTarget.safeParse(raw["serverTarget"]).success) base.serverTarget = raw["serverTarget"] as string;
   if (selected && typeof selected === "object" && !Array.isArray(selected) && typeof selected["id"] === "string" && isPersonId(selected["id"]) && (selected["kind"] === "student" || selected["kind"] === "teacher")) {
     const field = selected["field"];
     base.person = { id: selected["id"], kind: selected["kind"], ...(typeof field === "string" && Object.hasOwn(PERSON_FIELDS, field) ? { field: field as PersonField } : {}) };
   }
   const p = raw["pending"];
-  if (p && typeof p === "object" && !Array.isArray(p) && (p["action"] === "reset" || p["action"] === "unbind" || p["action"] === "broadcast" || p["action"] === "edit" || p["action"] === "web" || p["action"] === "revoke" || p["action"] === "room" || p["action"] === "kiosk") && typeof p["target"] === "string" && typeof p["approval"] === "string") {
+  if (p && typeof p === "object" && !Array.isArray(p) && (p["action"] === "reset" || p["action"] === "unbind" || p["action"] === "broadcast" || p["action"] === "edit" || p["action"] === "web" || p["action"] === "revoke" || p["action"] === "room" || p["action"] === "kiosk" || p["action"] === "server") && typeof p["target"] === "string" && typeof p["approval"] === "string") {
     return { ...base, pending: { action: p["action"], target: p["target"], approval: p["approval"] } };
   }
   return base;
@@ -136,7 +141,9 @@ export async function handleAdminMessage(user: User, senderId: number | undefine
     // Compare-and-set consumes this exact pending action before any side effect.
     if (!await svc.claim(user.state_data, base)) { await svc.reply("This action was already handled. Select an action again.", keyboard); return true; }
     try {
-      if (pending.action === "kiosk") {
+      if (pending.action === "server") {
+        await svc.reply(await svc.serverApply(serverCommand.parse(JSON.parse(pending.target))), keyboard);
+      } else if (pending.action === "kiosk") {
         const result = await svc.kioskApply(pending.target);
         if (result.pin) await svc.privateReply(`🔒 New emergency Exit PIN: <tg-spoiler>${escapeHtml(result.pin)}</tg-spoiler>
 The previous Exit PIN no longer works. This is NOT the IT Admin password or a room/login code.`, keyboard);
@@ -194,6 +201,51 @@ Screen holds expire after 10 minutes and DO NOT pause timers. Exit closes withou
   if (text === ADMIN_MENU.examStatus || command === "/adminstatus") {
     try { await svc.reply(await svc.status(), keyboard); }
     catch { await svc.reply("Could not load exam status. Please try again.", keyboard); }
+    return true;
+  }
+  if (text === ADMIN_MENU.serverStatus || command === "/serverstatus") {
+    try { await svc.reply((await svc.serverStatus()).text, keyboard); }
+    catch { await svc.reply("Could not load server status. No changes made.", keyboard); }
+    return true;
+  }
+  const choices = (rows: string[][]) => ({ keyboard: [...rows.map(row => row.map(value => ({ text: value }))), ...cancelKeyboard.keyboard], resize_keyboard: true });
+  if (text === ADMIN_MENU.traffic) {
+    await svc.save({ state: "admin_traffic", state_data: base });
+    await svc.reply("Choose traffic sync. This does NOT pause exam timers.", choices([["Pause answer syncing", "Reopen answer syncing"]])); return true;
+  }
+  if (text === ADMIN_MENU.cohort) {
+    await svc.save({ state: "admin_cohort", state_data: base });
+    await svc.reply("Choose expected students. This changes device check frequency, not entry limits.", choices([["20 students", "40 students"], ["60 students", "80 students"], ["All students"]])); return true;
+  }
+  if (text === ADMIN_MENU.timers) {
+    try {
+      const snapshot = await svc.serverStatus();
+      await svc.save({ state: "admin_timer_target", state_data: base });
+      await svc.reply("Choose the exam to control. Each action requires confirmation.", choices([["Director exam"], ...snapshot.quizzes.map(q => [`${q.title.slice(0, 50)} · ${q.id}`])]));
+    } catch { await svc.reply("Could not list live tests. No changes made.", keyboard); }
+    return true;
+  }
+  if (user.state === "admin_timer_target" && !text.startsWith("/")) {
+    const target = text === "Director exam" ? "director" : text.split(" · ").at(-1);
+    if (!timerTarget.safeParse(target).success) { await svc.reply("Choose an exam using the buttons, or cancel.", cancelKeyboard); return true; }
+    await svc.save({ state: "admin_timer_action", state_data: { ...base, serverTarget: target as string } });
+    await svc.reply("Choose a timer action. Offline devices must reconnect to receive it.", choices([["Pause exam timers", "Resume exam timers"], ["Add 5 minutes", "Add 10 minutes"]])); return true;
+  }
+  const serverInput = command === "/traffic" ? { action: "traffic", target: argument.toLowerCase() }
+    : command === "/cohort" ? { action: "cohort", target: "all", value: argument.toLowerCase() === "all" ? null : Number(argument) }
+    : ["/exampause", "/examresume", "/examextend"].includes(command) ? { action: command === "/exampause" ? "pause" : command === "/examresume" ? "resume" : "extend", target: argument.split(/\s+/)[0], value: Number(argument.split(/\s+/)[1]) }
+    : user.state === "admin_traffic" && ["Pause answer syncing", "Reopen answer syncing"].includes(text) ? { action: "traffic", target: text.startsWith("Pause") ? "pause" : "resume" }
+    : user.state === "admin_cohort" ? { action: "cohort", target: "all", value: text === "All students" ? null : Number(text.split(" ")[0]) }
+    : user.state === "admin_timer_action" && state.serverTarget ? { action: text === "Pause exam timers" ? "pause" : text === "Resume exam timers" ? "resume" : "extend", target: state.serverTarget, value: text === "Add 5 minutes" ? 5 : text === "Add 10 minutes" ? 10 : NaN } : null;
+  if (serverInput) {
+    try {
+      const parsed = serverCommand.parse(serverInput);
+      const preview = await svc.serverPrepare(parsed);
+      const target = JSON.stringify(parsed);
+      const approval = await issueBotToken(secret, "server", target, CONFIRM_MS, now);
+      await svc.save({ state: "admin_confirm", state_data: { ...base, pending: { action: "server", target, approval } } });
+      await svc.reply(preview + "\nConfirm within 2 minutes, or cancel.", confirmKeyboard);
+    } catch { await svc.reply("No changes made. Choose a valid control from the menu. Cohort: 20, 40, 60, 80 or All; extra time: 5 or 10 minutes.", keyboard); }
     return true;
   }
   const web = text === "🔄 Generate New Code" || text === ADMIN_MENU.webCode || command === "/webcode";

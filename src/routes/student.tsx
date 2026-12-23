@@ -925,7 +925,7 @@ function Exam({ student, onExit, onReauth, quizId = null }: { student: PublicStu
             <h2 id="paused-title" className="mt-3 text-xl font-bold">{pauseReason === "connection" ? "Your connection was lost" : "Your timer is paused"}</h2>
             <p className="mt-2 text-sm text-muted-foreground">{pauseReason === "connection"
               ? `Your exam was not submitted. Your answers, your place (question ${idx + 1}) and your remaining time (${fmt(left)}) are saved. The Director can see you are back — wait here until the Director lets you continue.`
-              : `The Director paused your exam. Your answers and remaining time (${fmt(left)}) are saved. Wait here — it continues when the Director resumes it.`}</p>
+              : `An administrator paused your exam. Your answers and remaining time (${fmt(left)}) are saved. Wait here — it continues when the administrator resumes it.`}</p>
           </div>
         </div>
       )}

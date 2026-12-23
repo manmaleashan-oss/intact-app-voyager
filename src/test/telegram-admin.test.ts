@@ -82,6 +82,9 @@ function fixture(chatId = OWNER) {
     kioskStatus: vi.fn(async () => "PC status — read only"),
     kioskPrepare: vi.fn(async () => ({ approval: "inner-signed-approval", count: 1 })),
     kioskApply: vi.fn(async () => ({ changed: 1, pin: null })),
+    serverStatus: vi.fn(async () => ({ text: "Server status", quizzes: [{ id: "00000000-0000-4000-8000-000000000001", title: "Physics" }] })),
+    serverPrepare: vi.fn(async () => "Confirm server change?"),
+    serverApply: vi.fn(async () => "Saved"),
     status: vi.fn(async () => "LIVE · Practice mode"), broadcast: vi.fn(async () => ({ sent: 10, failed: 1 })),
   };
   const step = (text: string, now = NOW) => handleAdminMessage({ ...user }, chatId, text, SECRET, svc, now);
@@ -354,5 +357,54 @@ describe("Telegram PC controller", () => {
   it("rejects empty notices and expired PC approvals", async () => {
     const f = fixture(); await f.login(); await f.step("/pcnotice all"); expect(f.svc.kioskPrepare).not.toHaveBeenCalled();
     await f.step("/pcfreeze all"); await f.step("✅ Confirm", NOW + 121_000); expect(f.svc.kioskApply).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("Telegram server controls", () => {
+  it.each(["/traffic pause", "/traffic resume", "/cohort 20", "/cohort 40", "/cohort 60", "/cohort 80", "/cohort all", "/exampause director", "/examresume director", "/examextend director 5", "/examextend director 10"])("confirms %s once before changing anything", async command => {
+    const f = fixture(); await f.login(); await f.step(command);
+    expect(f.user.state).toBe("admin_confirm"); expect(f.svc.serverPrepare).toHaveBeenCalledTimes(1);
+    expect(f.svc.serverApply).not.toHaveBeenCalled();
+    await f.step("✅ Confirm"); expect(f.svc.serverApply).toHaveBeenCalledTimes(1);
+    await f.step("✅ Confirm"); expect(f.svc.serverApply).toHaveBeenCalledTimes(1);
+  });
+  it("status is read-only", async () => {
+    const f = fixture(); await f.login(); await f.step(ADMIN_MENU.serverStatus);
+    expect(f.svc.serverStatus).toHaveBeenCalledTimes(1); expect(f.svc.serverApply).not.toHaveBeenCalled();
+  });
+  it("offers traffic and cohort buttons", async () => {
+    const f = fixture(); await f.login(); await f.step(ADMIN_MENU.traffic); await f.step("Pause answer syncing");
+    expect(f.svc.serverPrepare).toHaveBeenLastCalledWith({ action: "traffic", target: "pause" });
+    await f.step("❌ Cancel"); await f.step(ADMIN_MENU.cohort); await f.step("All students");
+    expect(f.svc.serverPrepare).toHaveBeenLastCalledWith({ action: "cohort", target: "all", value: null });
+    expect(f.svc.serverApply).not.toHaveBeenCalled();
+  });
+  it("selects a class test and timer action through menu buttons", async () => {
+    const f = fixture(); await f.login(); await f.step(ADMIN_MENU.timers);
+    await f.step("Physics · 00000000-0000-4000-8000-000000000001"); await f.step("Add 10 minutes");
+    expect(f.svc.serverPrepare).toHaveBeenLastCalledWith({ action: "extend", target: "00000000-0000-4000-8000-000000000001", value: 10 });
+    await f.step("✅ Confirm"); expect(f.svc.serverApply).toHaveBeenCalledTimes(1);
+  });
+  it.each(["/cohort 100", "/traffic yes", "/examextend director 180", "/exampause all", "/examextend director -5"])("rejects invalid %s", async command => {
+    const f = fixture(); await f.login(); await f.step(command);
+    expect(f.svc.serverPrepare).not.toHaveBeenCalled(); expect(f.svc.serverApply).not.toHaveBeenCalled();
+  });
+  it("denies nonowners and unauthenticated status and controls", async () => {
+    for (const f of [fixture(999), fixture()]) {
+      await f.step("/serverstatus"); await f.step("/traffic pause");
+      expect(f.svc.serverStatus).not.toHaveBeenCalled(); expect(f.svc.serverPrepare).not.toHaveBeenCalled(); expect(f.svc.serverApply).not.toHaveBeenCalled();
+    }
+  });
+  it("cancelled, expired or tampered confirmations never change a server setting", async () => {
+    const f = fixture(); await f.login(); await f.step("/traffic pause"); await f.step("❌ Cancel"); await f.step("✅ Confirm");
+    await f.step("/traffic pause"); await f.step("✅ Confirm", NOW + 120001);
+    await f.step("/traffic pause");
+    const state = f.user.state_data as { pending: { target: string } }; state.pending.target = state.pending.target.replace("pause", "resume");
+    await f.step("✅ Confirm"); expect(f.svc.serverApply).not.toHaveBeenCalled();
+  });
+  it("consumes concurrent server confirmation only once", async () => {
+    const f = fixture(); await f.login(); await f.step("/traffic pause");
+    await Promise.all([f.step("✅ Confirm"), f.step("✅ Confirm")]); expect(f.svc.serverApply).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,3 +1,4 @@
+import { quizTimeLeft } from "@/lib/telegram-control";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { teacherStream } from "@/lib/admin-rules";
@@ -16,7 +17,7 @@ const now = () => new Date().toISOString();
 const pass = z.string().min(1).max(200);
 const tid = z.string().max(30);
 const who = z.object({ name: z.string().min(1).max(100), id: z.string().min(3).max(30), token: z.string().uuid() });
-type Quiz = { id: string; teacher_id: string; subject: string; title: string; stream: string; sections: string[]; duration_sec: number; questions: unknown; given: string | null; status: string; results_released: boolean; created_at: string; closed_at: string | null; entry_window_sec: number | null; selected_codes: string[] | null; bonus_questions: string[]; extra_papers: unknown };
+type Quiz = { id: string; teacher_id: string; subject: string; title: string; stream: string; sections: string[]; duration_sec: number; questions: unknown; given: string | null; status: string; results_released: boolean; created_at: string; closed_at: string | null; entry_window_sec: number | null; selected_codes: string[] | null; bonus_questions: string[]; extra_papers: unknown; paused_at: string | null };
 const qs = (q: Quiz) => q.questions as Question[];
 /** The questions of the paper a student was given (0 = the main paper). */
 const qsOf = (q: Quiz, paper: number) => paperAt(quizPapers<Question>(q), paper).questions;
@@ -27,7 +28,7 @@ async function settle(quizzes: Quiz[]) {
   const sb = await admin();
   const byId = new Map(quizzes.map((q) => [q.id, q]));
   const closedIds = quizzes.filter((q) => q.status !== "live").map((q) => q.id);
-  const liveIds = quizzes.filter((q) => q.status === "live").map((q) => q.id);
+  const liveIds = quizzes.filter((q) => q.status === "live" && !q.paused_at).map((q) => q.id);
   const expired: { id: string; quiz_id: string; answers: unknown; paper: number }[] = [];
   if (closedIds.length) {
     const { data } = await sb.from("quiz_attempts").select("id,quiz_id,answers,paper").in("quiz_id", closedIds).eq("status", "in_progress");
@@ -84,7 +85,7 @@ export const teacherQuizzes = createServerFn({ method: "POST" })
         marks: qs(q).reduce((s, x) => s + x.marks, 0), status: q.status, released: q.results_released, createdAt: q.created_at,
         attempts: (attempts ?? []).filter((a) => a.quiz_id === q.id).map((a) => {
           const p = who.get(a.student_code);
-          return { paper: a.paper + 1, code: a.student_code, name: p?.full_name ?? a.student_code, section: p ? classLabel(p.grade, p.section) : "", status: a.status, score: a.score, total: a.total, violations: a.violations, submittedAt: a.submitted_at, secondsLeft: a.status === "in_progress" ? remainingSeconds(a.deadline_at) : 0 };
+          return { paper: a.paper + 1, code: a.student_code, name: p?.full_name ?? a.student_code, section: p ? classLabel(p.grade, p.section) : "", status: a.status, score: a.score, total: a.total, violations: a.violations, submittedAt: a.submitted_at, secondsLeft: a.status === "in_progress" ? quizTimeLeft(a.deadline_at, q.paused_at) : 0 };
         }).sort((a, b) => (b.total ? (b.score ?? 0) / b.total : -1) - (a.total ? (a.score ?? 0) / a.total : -1)),
       })),
     };
@@ -318,6 +319,7 @@ export const studentQuizOpen = createServerFn({ method: "POST" })
     let { data: a } = await sb.from("quiz_attempts").select("*").eq("quiz_id", q.id).eq("student_code", st.student_code).maybeSingle();
     if (!a) {
       if (q.status !== "live") throw new Error("This quiz is closed.");
+      if (q.paused_at) throw new Error("This test is paused. Wait for the administrator to resume it.");
       await validateRoomEntry(st, data.room, false);
       // With several papers, the student gets the one fewest classmates hold; it then stays on the attempt for good.
       const paperCount = quizPapers<Question>(q).length;
@@ -334,7 +336,7 @@ export const studentQuizOpen = createServerFn({ method: "POST" })
       } else a = ins.data;
     }
     const { data: cfg } = await sb.from("exam_settings").select("expected_concurrency,traffic_paused").eq("id", 1).maybeSingle();
-    return { offlineReceipt: await issueOfflineReceipt("quiz", a, st.student_code, data.token), trafficPaused: !!cfg?.traffic_paused, sync: syncPlan(cfg?.expected_concurrency ?? null), attemptId: a.id, currentQuestion: a.current_question, pauseReason: null as string | null, paused: false, attemptStatus: a.status, answers: a.answers as Record<string, number>, violations: a.violations, secondsLeft: a.status === "in_progress" ? remainingSeconds(a.deadline_at) : 0, examLive: q.status === "live", title: q.title, subject: q.subject, given: paperAt(quizPapers<Question>(q), a.paper).given, practice: false, paper: await paperOf(q, st.student_code, a.paper) };
+    return { offlineReceipt: await issueOfflineReceipt("quiz", a, st.student_code, data.token), trafficPaused: !!cfg?.traffic_paused, sync: syncPlan(cfg?.expected_concurrency ?? null), attemptId: a.id, currentQuestion: a.current_question, pauseReason: q.paused_at ? "admin" : null, paused: !!q.paused_at && a.status === "in_progress", attemptStatus: a.status, answers: a.answers as Record<string, number>, violations: a.violations, secondsLeft: a.status === "in_progress" ? quizTimeLeft(a.deadline_at, q.paused_at) : 0, examLive: q.status === "live", title: q.title, subject: q.subject, given: paperAt(quizPapers<Question>(q), a.paper).given, practice: false, paper: await paperOf(q, st.student_code, a.paper) };
   });
 
 export const studentQuizSync = createServerFn({ method: "POST" })
@@ -350,9 +352,13 @@ export const studentQuizSync = createServerFn({ method: "POST" })
     const { data: a } = await sb.from("quiz_attempts").select("*").eq("quiz_id", q.id).eq("student_code", st.student_code).maybeSingle();
     if (!a) throw new Error("Quiz not started.");
     const { data: gate } = await sb.from("exam_settings").select("traffic_paused").eq("id", 1).maybeSingle();
-    const base = { pauseReason: null as string | null, paused: false, examLive: q.status === "live", trafficPaused: !!gate?.traffic_paused };
-    const left = remainingSeconds(a.deadline_at);
+    const base = { pauseReason: q.paused_at ? "admin" : null, paused: !!q.paused_at, examLive: q.status === "live", trafficPaused: !!gate?.traffic_paused };
+    const left = quizTimeLeft(a.deadline_at, q.paused_at);
     if (a.status !== "in_progress") return { ...base, status: a.status, violations: a.violations, secondsLeft: 0, timeUp: false };
+    if (q.paused_at) {
+      await sb.from("quiz_attempts").update({ last_seen_at: now() }).eq("id", a.id).eq("status", "in_progress");
+      return { ...base, status: a.status, violations: a.violations, secondsLeft: left, timeUp: false };
+    }
     const mergedAnswers = mergeAnswers(a.answers as Record<string, number>, data.answers);
     const violations = Math.max(a.violations + (data.violation ? 1 : 0), data.localViolations ?? 0);
     const { score, total } = quizScore(qsOf(q, a.paper), mergedAnswers, q.bonus_questions);
@@ -393,7 +399,7 @@ export const studentQuizRequest = createServerFn({ method: "POST" })
     const q = await quizFor(st, data.quizId);
     const sb = await admin();
     const { data: a } = await sb.from("quiz_attempts").select("status,deadline_at,paper").eq("quiz_id", q.id).eq("student_code", st.student_code).maybeSingle();
-    if (!a || a.status !== "in_progress" || q.status !== "live" || remainingSeconds(a.deadline_at) <= 0) throw new Error("Requests can only be sent during your test.");
+    if (!a || a.status !== "in_progress" || q.status !== "live" || q.paused_at || remainingSeconds(a.deadline_at) <= 0) throw new Error("Requests can only be sent during your test.");
     const question = qsOf(q, a.paper).find((x) => x.id === data.questionId);
     if (!question) throw new Error("Question not found.");
     const { data: recent } = await sb.from("quiz_requests").select("id").eq("quiz_id", q.id).eq("student_code", st.student_code).eq("kind", data.kind).gte("created_at", new Date(Date.now() - HELP_COOLDOWN_SEC * 1000).toISOString()).limit(1);

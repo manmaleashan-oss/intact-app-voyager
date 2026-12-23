@@ -342,6 +342,9 @@ export async function handleUpdate(update: TgUpdate) {
     },
     kioskPrepare: async command => { const { prepareKiosk } = await import("@/lib/kiosk.server"); return prepareKiosk(command); },
     kioskApply: async approval => { const { applyKiosk } = await import("@/lib/kiosk.server"); return applyKiosk(approval); },
+    serverStatus: async () => { const { serverSnapshot } = await import("@/lib/telegram-control.server"); return serverSnapshot(); },
+    serverPrepare: async command => { const { prepareServerControl } = await import("@/lib/telegram-control.server"); return prepareServerControl(command); },
+    serverApply: async command => { const { applyServerControl } = await import("@/lib/telegram-control.server"); return applyServerControl(command); },
     status: adminExamStatus,
     broadcast: (message) => manualBroadcast("all", message),
   });

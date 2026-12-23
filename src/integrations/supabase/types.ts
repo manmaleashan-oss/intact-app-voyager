@@ -25,6 +25,7 @@ export type Database = {
           extra_papers: NonNullable<Json>
           given: string | null
           id: string
+          paused_at: string | null
           questions: NonNullable<Json>
           results_released: boolean
           sections: string[]
@@ -46,6 +47,7 @@ export type Database = {
           extra_papers?: NonNullable<Json>
           given?: string | null
           id?: string
+          paused_at?: string | null
           questions?: NonNullable<Json>
           results_released?: boolean
           sections?: string[]
@@ -66,6 +68,7 @@ export type Database = {
           extra_papers?: NonNullable<Json>
           given?: string | null
           id?: string
+          paused_at?: string | null
           questions?: NonNullable<Json>
           results_released?: boolean
           sections?: string[]
@@ -1092,6 +1095,11 @@ export type Database = {
         }
         Returns: number
       }
+      bot_server_control: {
+        Args: { p_action: string; p_target: string; p_value?: number }
+        Returns: number
+      }
+      bot_server_status: { Args: Record<PropertyKey, never>; Returns: Json }
       deliver_offline_exam: {
         Args: {
           p_answers: Json

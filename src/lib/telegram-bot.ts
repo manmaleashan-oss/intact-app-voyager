@@ -22,6 +22,10 @@ export const ADMIN_MENU = {
   unbind: "📱 Clear Device",
   examStatus: "📊 Exam Status",
   broadcast: "📢 Broadcast",
+  serverStatus: "🛰 Server status",
+  traffic: "🚦 Traffic gate",
+  timers: "⏱ Exam timers",
+  cohort: "👥 Cohort size",
   exit: "🚪 Exit Admin",
 } as const;
 
