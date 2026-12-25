@@ -19,10 +19,11 @@ import { usePublicState } from "@/lib/live";
 import { studentExam, studentSync, studentFlag, studentResults, studentHelp } from "@/lib/exam.functions";
 import { ResultDownloads } from "@/components/ResultDownloads";
 import { studentQuizOpen, studentQuizSync, studentQuizRequest } from "@/lib/quiz.functions";
+import { deviceShouldBlock, suspiciousExamResize } from "@/lib/exam-integrity";
 import { QUIZ_MAX_WARNINGS } from "@/lib/quiz-rules";
 import { MAX_VIOLATIONS } from "@/lib/identity";
 import { ClassQuizzes } from "@/components/ClassQuizzes";
-import { detectTelegram, detectWebExamBlocked, isInstalledApp, isIosDevice, isLinuxDesktop, isBlockedExamKey } from "@/lib/telegram-webview";
+import { detectTelegram, detectWebExamBlocked, isInstalledApp, isIosDevice, isBlockedExamKey, isTecnoDevice, isMobileDevice } from "@/lib/telegram-webview";
 import { KioskClient } from "@/components/KioskClient";
 import { DesktopDownloads } from "@/components/DesktopDownloads";
 import { APP_DOWNLOAD_PATH } from "@/lib/telegram-bot";
@@ -42,7 +43,7 @@ function writeBypass(code: string, until: string | null) {
 }
 function currentClient() {
   const nav = navigator as Navigator & { standalone?: boolean };
-  return clientInfo(navigator.userAgent, nav.standalone === true || window.matchMedia?.("(display-mode: standalone)").matches === true);
+  return clientInfo(navigator.userAgent, nav.standalone === true || window.matchMedia?.("(display-mode: standalone)").matches === true, navigator.maxTouchPoints);
 }
 
 export const Route = createFileRoute("/student")({
@@ -100,10 +101,12 @@ function StudentPage() {
   // Exams never run inside Telegram's mini-app viewer: its fullscreen and focus behaviour would block students by mistake.
   const [inTelegram, setInTelegram] = useState(false);
   const [webExamBlocked, setWebExamBlocked] = useState(false);
+  const [iosBlocked, setIosBlocked] = useState(false);
   const [iosGuide, setIosGuide] = useState(false);
   useEffect(() => {
     setInTelegram(detectTelegram());
     setWebExamBlocked(detectWebExamBlocked());
+    setIosBlocked(isIosDevice());
     const p = new URLSearchParams(window.location.search);
     if (p.get("install") === "ios" && !isInstalledApp()) setIosGuide(true);
   }, []);
@@ -168,7 +171,8 @@ function StudentPage() {
 
   if (!student) return (
     <Shell title="Student Portal" subtitle="Register once with a live photo, then sign in with your student ID and passcode" help>
-      {iosGuide && <IosInstallCard onClose={() => setIosGuide(false)} />}
+      {iosBlocked && <p role="alert" className="mx-auto mb-4 max-w-xl text-center text-destructive">iPhone and iPad exams are not allowed, including home-screen apps. You can still sign in to view results.</p>}
+      {iosGuide && !iosBlocked && <IosInstallCard onClose={() => setIosGuide(false)} />}
       {notice && <p role="alert" className="mx-auto mb-4 max-w-xl rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-center text-sm text-destructive">{notice}</p>}
       {gate === "choose" && (
         <div className="mx-auto grid max-w-xl grid-cols-2 gap-4">
@@ -188,6 +192,7 @@ function StudentPage() {
       ) : <Register onDone={signIn} onBack={() => setGate("choose")} />)}
     </Shell>
   );
+  if (mode === "exam" && iosBlocked) return <Shell title="Device not permitted" subtitle="iPhone and iPad exams are not allowed"><div className="tile mx-auto max-w-md space-y-4 text-center"><h2 className="text-xl font-semibold">iPhone and iPad exams are blocked</h2><p>Use the BHSSS Exam app on Android or a school computer. Home-screen apps and permission codes cannot unlock this device.</p><Btn onClick={() => { setMode("home"); setQuizId(null); }}>← Back</Btn></div></Shell>;
   if (mode === "exam" && inTelegram) return <TelegramBlock onBack={() => { setMode("home"); setQuizId(null); }} />;
   if (mode === "exam" && webExamBlocked && !(bypassTick >= 0 && bypassVerified && hasBypass(student.id))) return <AppRequiredBlock student={student} studentId={student.id} onUnlocked={() => setBypassTick((n) => n + 1)} onBack={() => { setMode("home"); setQuizId(null); }} />;
   if (mode === "exam") return <Exam student={student} quizId={quizId} onExit={() => { setMode("home"); setQuizId(null); }} onReauth={() => { activeTokenRef.current = undefined; clearStoredSession(); setStudent(null); setMode("home"); setQuizId(null); setGate("login"); setNotice("Sign in again with your ID and passcode — your answers are saved on this device."); }} />;
@@ -195,7 +200,8 @@ function StudentPage() {
   return (
     <Shell title="Student Portal" subtitle="Burka Harbu Special Secondary School · Exam Portal" help>
       <KioskClient student={student} />
-      {iosGuide && <IosInstallCard onClose={() => setIosGuide(false)} />}
+      {iosBlocked && <p role="alert" className="mx-auto mb-4 max-w-xl text-center text-destructive">iPhone and iPad exams are not allowed, including home-screen apps. You can still sign in to view results.</p>}
+      {iosGuide && !iosBlocked && <IosInstallCard onClose={() => setIosGuide(false)} />}
       <div className="tile mb-4 flex flex-wrap items-center gap-3 sm:mb-6 sm:gap-5">
         {student.photoUrl ? <img src={student.photoUrl} alt={student.name} className="h-16 w-16 shrink-0 rounded-2xl object-cover ring-2 ring-primary/50 glow sm:h-24 sm:w-24" /> : <div className="tile-icon h-16 w-16 sm:h-24 sm:w-24" />}
         <div className="min-w-[10rem] flex-1">
@@ -245,28 +251,19 @@ function TelegramBlock({ onBack }: { onBack: () => void }) {
 
 /** Shown instead of the exam on mobile web browsers: phone/tablet users must take exams inside the installed BHSSS Exam app (laptops remain allowed). */
 function AppRequiredBlock({ onBack, studentId, student, onUnlocked }: { onBack: () => void; studentId: string; student: PublicStudent; onUnlocked: () => void }) {
-  const [ios, setIos] = useState(false);
-  const [linux, setLinux] = useState(false);
-  useEffect(() => { setIos(isIosDevice()); setLinux(isLinuxDesktop(navigator.userAgent)); }, []);
+  const [desktop, setDesktop] = useState(false);
+  useEffect(() => { setDesktop(!isMobileDevice(navigator.userAgent, navigator.maxTouchPoints)); }, []);
   const unlock = useServerFn(staffUnlockWebExam);
   const usePermission = useServerFn(studentUseWebPermission);
   const [permission, setPermission] = useState("");
   const [open, setOpen] = useState(false); const [staffPin, setStaffPin] = useState(""); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
   return (
-    <Shell title="Exam App Required" subtitle={linux ? "Linux computers are restricted for exams" : "Phones must take exams inside the official BHSSS Exam app"} help>
+    <Shell title="Exam App Required" subtitle="Browsers need a student-specific permission code from IT Admin" help>
       <div className="tile mx-auto max-w-md space-y-4 text-center">
         <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-destructive/40 bg-destructive/10"><ShieldCheck className="h-7 w-7 text-destructive" /></span>
         <h2 className="text-xl font-semibold">Open the BHSSS Exam app</h2>
-        <p className="text-sm text-muted-foreground">{linux ? "For exam security, exams on Linux need the BHSSS Exam computer app below. Or use the BHSSS Exam app on a phone, a school Windows/Mac computer, or ask IT Admin for a permission code below." : "Exams cannot be taken in a phone web browser."} Your exam has <b>not</b> started and no time is lost.</p>
-        {linux ? <DesktopDownloads only="linux" /> : ios ? (
-          <ol className="space-y-1.5 rounded-xl border border-border bg-secondary/40 p-3 text-left text-sm">
-            <li className="flex items-center gap-1.5 font-semibold text-foreground"><Share className="h-4 w-4 text-primary" />Install on iPhone (iOS):</li>
-            <li>1. Open this page in <b>Safari</b>.</li>
-            <li>2. Tap the <b>Share</b> button (<span className="font-mono">↑</span>) at the bottom.</li>
-            <li>3. Tap <b>Add to Home Screen</b>, then tap <b>Add</b>.</li>
-            <li>4. Open the <b>BHSSS Exam</b> icon from your Home Screen and start your exam.</li>
-          </ol>
-        ) : (
+        <p className="text-sm text-muted-foreground">{desktop ? "Computer browsers require an IT Admin permission code. The BHSSS Exam desktop app does not need one." : "Phone browsers need an IT Admin permission code, or use the Android exam app."} Your exam has <b>not</b> started and no time is lost.</p>
+        {desktop ? <DesktopDownloads /> : (
           <>
             <ol className="space-y-1 rounded-xl border border-border bg-secondary/40 p-3 text-left text-sm">
               <li>1. Tap <b>Download BHSSS Exam App</b> below and install it.</li>
@@ -283,12 +280,12 @@ function AppRequiredBlock({ onBack, studentId, student, onUnlocked }: { onBack: 
           try { const r = await usePermission({ data: { name: student.name, id: student.id, token: student.sessionToken ?? "", code: permission } }); writeBypass(r.studentId, r.until); setPermission(""); onUnlocked(); }
           catch (e2) { setErr(e2 instanceof Error ? e2.message : "Could not grant web access."); } finally { setBusy(false); }
         }}>
-          <label className="block text-sm font-semibold" htmlFor="phone-permission">Phone web permission code</label>
-          <input id="phone-permission" aria-label="Phone web permission code" className="field font-mono" inputMode="numeric" autoComplete="off" pattern="\d{6}" maxLength={6} value={permission} onChange={(e) => setPermission(e.target.value.replace(/\D/g, ""))} placeholder="6-digit code from IT Admin" required />
+          <label className="block text-sm font-semibold" htmlFor="phone-permission">Web exam permission code</label>
+          <input id="phone-permission" aria-label="Web exam permission code" className="field font-mono" inputMode="numeric" autoComplete="off" pattern="\d{6}" maxLength={6} value={permission} onChange={(e) => setPermission(e.target.value.replace(/\D/g, ""))} placeholder="6-digit code from IT Admin" required />
           <Btn className="w-full" disabled={busy || permission.length !== 6}><KeyRound className="h-4 w-4" />Use permission code</Btn>
           {!open && err && <p role="alert" className="text-xs text-destructive">{err}</p>}
         </form>
-        <div className="rounded-xl border border-border bg-secondary/40 p-3 text-left">
+        {!desktop && <div className="rounded-xl border border-border bg-secondary/40 p-3 text-left">
           {!open ? (
             <button type="button" onClick={() => setOpen(true)} className="flex w-full items-center justify-center gap-2 text-sm font-semibold text-primary"><KeyRound className="h-4 w-4" />Teacher / Admin Unlock</button>
           ) : (
@@ -304,7 +301,7 @@ function AppRequiredBlock({ onBack, studentId, student, onUnlocked }: { onBack: 
               <div className="flex gap-2"><Btn className="flex-1" disabled={busy || !staffPin}>{busy ? "Checking…" : "Unlock web exam"}</Btn><Btn type="button" variant="ghost" onClick={() => { setOpen(false); setErr(""); }}>Cancel</Btn></div>
             </form>
           )}
-        </div>
+        </div>}
         <Btn variant="ghost" className="w-full" onClick={onBack}>← Back</Btn>
       </div>
     </Shell>
@@ -487,7 +484,9 @@ function Exam({ student, onExit, onReauth, quizId = null }: { student: PublicStu
   const syncQuiz = useServerFn(studentQuizSync);
   // A teacher's class quiz uses the same strict exam screen, but with its own questions and a 2-warning limit.
   const isQuiz = !!quizId;
-  const maxWarn = isQuiz ? QUIZ_MAX_WARNINGS : MAX_VIOLATIONS;
+  const tecno = typeof navigator !== "undefined" && isTecnoDevice(navigator.userAgent);
+  const allowedWarnings = isQuiz ? QUIZ_MAX_WARNINGS : MAX_VIOLATIONS;
+  const maxWarn = tecno ? 1 : allowedWarnings;
   const load = (a: { data: { name: string; id: string; token: string; room?: string } }): Promise<Paper> => quizId ? loadQuiz({ data: { ...a.data, quizId } }) : loadExam(a);
   type SyncIn = { name: string; id: string; token: string; answers: Record<string, number>; current?: number; violation?: "fullscreen" | "focus"; submit?: boolean; connectionLost?: boolean; localViolations?: number };
   type SyncOut = { pauseReason: string | null; paused: boolean; status: string; violations: number; secondsLeft: number; timeUp: boolean; trafficPaused?: boolean; review?: { score: number; total: number; correct: Record<string, number> } };
@@ -727,6 +726,7 @@ function Exam({ student, onExit, onReauth, quizId = null }: { student: PublicStu
       setPaper(p); setAnswers(merged); answersRef.current = merged; setIdx(startAt); setViolations(violationsRef.current); setLeft(p.secondsLeft); setPaused(p.paused); setPauseReason(p.pauseReason);
       const end = p.attemptStatus === "blocked" ? "blocked" : p.attemptStatus === "submitted" ? "submitted" : null;
       endedRef.current = end; setEnded(end);
+      if (!end && !pending && tecno && violationsRef.current >= 1) finishOffline("blocked");
       if (!end && !pending && hasLocalOnly) setTimeout(() => { void push(); }, 400);
       return p;
     });
@@ -756,7 +756,7 @@ function Exam({ student, onExit, onReauth, quizId = null }: { student: PublicStu
       if (!paperRef.current.practice) {
         violationsRef.current = localWarningCount(0, violationsRef.current, true); setViolations(violationsRef.current);
         try { localStorage.setItem(backupKey.current, JSON.stringify({ answers: answersRef.current, idx: idxRef.current, violations: violationsRef.current })); } catch { /* retain in memory */ }
-        if (violationsRef.current >= MAX_VIOLATIONS && paperRef.current.offlineReceipt) { finishOffline("blocked"); return; }
+        if (deviceShouldBlock(tecno ? "Tecno" : null, violationsRef.current, allowedWarnings) && paperRef.current.offlineReceipt) { finishOffline("blocked"); return; }
       }
       void push({ violation: kind });
     };
@@ -771,7 +771,7 @@ function Exam({ student, onExit, onReauth, quizId = null }: { student: PublicStu
       if (typing()) return;
       if (window.innerWidth > base.w) base.w = window.innerWidth;
       if (window.innerHeight > base.h) base.h = window.innerHeight;
-      if (window.innerWidth < base.w * 0.75 || window.innerHeight < base.h * 0.7) hit("focus"); else settleBack();
+      if (suspiciousExamResize(tecno, base, { w: window.innerWidth, h: window.innerHeight })) hit("focus"); else settleBack();
     };
     const supported = fullscreenSupported();
     setFsOk(supported); setIsFs(!supported || inFullscreen());
@@ -905,7 +905,7 @@ function Exam({ student, onExit, onReauth, quizId = null }: { student: PublicStu
           <img src="/school-logo.jpg" alt="" className="h-9 w-9 rounded-full" />
           <div className="text-sm"><div className="font-semibold">{paper.title}</div><div className="text-xs text-muted-foreground">{student.id} · {answeredCount}/{paper.paper.length} answered</div></div>
           <span className={`glass-pill font-mono text-sm font-bold lg:hidden ${left < 300 ? "text-destructive" : "text-primary"}`} aria-label="Time left">{fmt(left)}</span>
-          <span className={`ml-auto flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs backdrop-blur-md transition-colors ${violations ? "border-destructive/50 text-destructive" : "border-accent/40 text-accent"}`}><AlertTriangle className="h-3.5 w-3.5" />{violations}/{maxWarn} warnings</span>
+          <span className={`ml-auto flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs backdrop-blur-md transition-colors ${violations ? "border-destructive/50 text-destructive" : "border-accent/40 text-accent"}`}><AlertTriangle className="h-3.5 w-3.5" />{tecno ? "Tecno · first departure blocks · " : ""}{violations}/{maxWarn} warnings</span>
           {(offline || gated) && !synced && <span role="status" className="net-pill net-pill-offline"><WifiOff className="h-3.5 w-3.5" />{gated && !offline ? "Server paused · Answers saved on your device" : "Offline · Answers saved on your device"}</span>}
           {synced && <span role="status" className="net-pill net-pill-online"><ShieldCheck className="h-3.5 w-3.5" />Online · All answers synced</span>}
           {paper.practice && <span className="rounded-full border border-warning/50 px-2.5 py-1 text-xs text-warning">Practice</span>}

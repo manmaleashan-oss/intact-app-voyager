@@ -191,10 +191,13 @@ export const loginStudent = createServerFn({ method: "POST" })
     // Verified Student ID + passcode always resumes smoothly; replacing session_token ensures only one active device at a time.
     const token = sameDevice && data.token ? data.token : crypto.randomUUID();
     const stamp = new Date().toISOString();
+    const { requestExamClient } = await import("@/lib/exam-device.server");
+    const actual = requestExamClient();
+    if (actual.kind === "Desktop Web" && data.client?.kind === "iPhone App") actual.kind = "iPhone App";
     // The session save and the photo link run together, so sign-in waits for one round trip instead of two.
     const [profile] = await Promise.all([
       toPublic(row),
-      sb.from("registered_students").update({ session_token: token, session_seen_at: stamp, last_ping_at: stamp, ...(data.client ? { client_kind: data.client.kind, client_version: data.client.version } : {}) }).eq("id", row.id),
+      sb.from("registered_students").update({ session_token: token, session_seen_at: stamp, last_ping_at: stamp, client_kind: actual.kind, client_version: actual.version }).eq("id", row.id),
     ]);
     return { ok: true as const, webBypassUntil: row.web_bypass_until, student: { ...profile, sessionToken: token } };
   });
@@ -205,7 +208,10 @@ export const studentPing = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const sb = await admin();
     const stamp = new Date().toISOString();
-    const { data: row } = await sb.from("registered_students").update({ session_seen_at: stamp, last_ping_at: stamp, ...(data.client ? { client_kind: data.client.kind, client_version: data.client.version } : {}) }).eq("student_code", data.id.toUpperCase()).eq("session_token", data.token).select("id,web_bypass_until").maybeSingle();
+    const { requestExamClient } = await import("@/lib/exam-device.server");
+    const actual = requestExamClient();
+    if (actual.kind === "Desktop Web" && data.client?.kind === "iPhone App") actual.kind = "iPhone App";
+    const { data: row } = await sb.from("registered_students").update({ session_seen_at: stamp, last_ping_at: stamp, client_kind: actual.kind, client_version: actual.version }).eq("student_code", data.id.toUpperCase()).eq("session_token", data.token).select("id,web_bypass_until").maybeSingle();
     return { active: !!row, webBypassUntil: row?.web_bypass_until ?? null };
   });
 

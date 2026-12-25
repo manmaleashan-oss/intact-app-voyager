@@ -1,9 +1,11 @@
+import { MAX_VIOLATIONS } from "@/lib/identity";
+import { deviceShouldBlock } from "@/lib/exam-integrity";
 import { isRushSubmission } from "@/lib/exam-integrity";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { teacherStream, canTakeStream, teacherCredentialKey, RESULT_PIN, hashResultPin, uploadSubjects, generateStaffPasscode, teacherBankRemovalError, normalizeTeacherLookup } from "@/lib/admin-rules";
 import { canStartExam, personalDeadline, readmitDeadline, remainingSeconds, DISCONNECT_GRACE_SEC, admittedToRoom, activeBankIds, HELP_COOLDOWN_SEC, helpMessage, shouldTouchSession, mergeAnswers } from "@/lib/exam-timing";
-import { normalizeName, requirePasscode, shouldBlock, shuffle, subjectsFor } from "@/lib/identity";
+import { normalizeName, requirePasscode, shuffle, subjectsFor } from "@/lib/identity";
 import { syncPlan, WEB_BYPASS_HOURS, examEntryCodeAccepted, roomCodeManagementAllowed, examDeviceAllowed, hashWebPermission, permissionCodeActive } from "@/lib/room-rules";
 import { requireAdminPin } from "@/lib/identity";
 import { verifyCapability } from "@/lib/admin-capability";
@@ -421,11 +423,14 @@ export async function student(who: { name: string; id: string; token: string }) 
   if (shouldTouchSession(data.session_seen_at)) {
     await sb.from("registered_students").update({ session_seen_at: now() }).eq("id", data.id);
   }
-  return data;
+  const { requestExamClient } = await import("@/lib/exam-device.server");
+  const actual = requestExamClient();
+  return { ...data, client_kind: actual.kind === "Desktop Web" && data.client_kind === "iPhone App" ? "iPhone App" : actual.kind };
 }
-/** Server-side gate for exam work: phone browsers need an unexpired, unrevoked web permission. */
+/** Server-side gate for both exam types: all browsers need permission; iOS is always denied. */
 export function requireExamDevice(st: { client_kind: string | null; web_bypass_until: string | null }) {
-  if (!examDeviceAllowed(st.client_kind, st.web_bypass_until)) throw new Error("Phone web access for exams is not active. Use the school app or ask staff for permission.");
+  if (st.client_kind === "iPhone App") throw new Error("iPhone and iPad exams are not allowed, including home-screen apps and permission codes.");
+  if (!examDeviceAllowed(st.client_kind, st.web_bypass_until)) throw new Error("Browser exam permission is not active. Use the BHSSS Exam app or ask IT Admin for a web permission code.");
 }
 const who = z.object({ name: z.string().min(1).max(100), id: z.string().min(3).max(30), token: z.string().uuid() });
 const attemptLeft = (a: { deadline_at: string | null; paused_at: string | null }) => secondsLeft(a.deadline_at, a.paused_at ? Date.parse(a.paused_at) : undefined);
@@ -554,7 +559,7 @@ export const studentSync = createServerFn({ method: "POST" })
       await sb.from("exam_attempts").delete().eq("id", att.id);
       return { pauseReason: null, paused: false, status: "submitted", violations, secondsLeft: left, examLive: s.exam_live, timeUp, review, trafficPaused };
     }
-    if (shouldBlock(violations) && !att.practice) {
+    if (deviceShouldBlock(st.client_kind, violations, MAX_VIOLATIONS) && !att.practice) {
       await finalize(att.id, mergedAnswers, "blocked", violations);
       await sb.from("exam_events").insert({ kind: "blocked", student_code: st.student_code, round: s.current_round, message: `${st.full_name} was auto-submitted and blocked after ${violations} violations` });
       return { pauseReason: null, paused: false, status: "blocked", violations, secondsLeft: left, examLive: s.exam_live, timeUp: false, trafficPaused };
@@ -841,6 +846,9 @@ export const staffUnlockWebExam = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => z.object({ studentId: z.string().trim().min(3).max(30), passcode: pass }).parse(d))
   .handler(async ({ data }) => {
     const sb = await admin();
+    const { requestExamClient } = await import("@/lib/exam-device.server");
+    if (requestExamClient().kind === "iPhone App") throw new Error("iPhone and iPad exams cannot be unlocked.");
+    if (requestExamClient().kind === "Desktop Web") throw new Error("Computer browsers require a student-specific permission code from IT Admin.");
     const code = data.studentId.toUpperCase();
     const { data: st } = await sb.from("registered_students").select("id,student_code,full_name").eq("student_code", code).maybeSingle();
     if (!st) throw new Error("Student ID not found.");
@@ -874,6 +882,7 @@ export const studentUseWebPermission = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => who.extend({ code: z.string().regex(/^\d{6}$/) }).parse(d))
   .handler(async ({ data }) => {
     const st = await student(data);
+    if (st.client_kind === "iPhone App") throw new Error("iPhone and iPad exams cannot be unlocked with permission codes.");
     const sb = await admin();
     const since = new Date(Date.now() - 15 * 60_000).toISOString();
     const { count } = await sb.from("exam_events").select("id", { count: "exact", head: true }).eq("kind", "web_permission_fail").eq("student_code", st.student_code).gte("created_at", since);

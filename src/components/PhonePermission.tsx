@@ -20,16 +20,16 @@ export function PhonePermission({ passcode, students }: { passcode: string; stud
     catch (e) { setError(e instanceof Error ? e.message : "Could not update permission."); }
 
   };
-  return <Panel title="Phone web permission" icon={<KeyRound className="h-4 w-4" />}>
+  return <Panel title="Web exam permission" icon={<KeyRound className="h-4 w-4" />}>
     <div className="flex flex-wrap items-end gap-3">
       <label className="min-w-0 flex-1 text-xs text-muted-foreground">Student
-        <select aria-label="Phone permission student" className="field mt-1" value={studentId} onChange={(e) => { setStudentId(e.target.value); setPending(null); setResult(null); setError(""); }}>
+        <select aria-label="Web permission student" className="field mt-1" value={studentId} onChange={(e) => { setStudentId(e.target.value); setPending(null); setResult(null); setError(""); }}>
           <option value="">Select a student</option>
           {students.map((s) => <option key={s.code} value={s.code}>{s.section} · {s.name} · {s.code}</option>)}
         </select>
       </label>
       <Btn disabled={!studentId || busy} onClick={() => setPending(false)}><RefreshCw className="h-4 w-4" />Generate code</Btn>
-      <Btn variant="ghost" disabled={!studentId || busy} onClick={() => setPending(true)} title="Revoke phone web permission"><ShieldOff className="h-4 w-4" />Revoke</Btn>
+      <Btn variant="ghost" disabled={!studentId || busy} onClick={() => setPending(true)} title="Revoke web exam permission"><ShieldOff className="h-4 w-4" />Revoke</Btn>
     </div>
     {pending !== null && <div role="dialog" aria-label="Confirm web permission" className="mt-3 rounded-xl border border-border p-3">
       <p className="text-sm">{pending ? "Revoke this student’s unused code and existing browser permission?" : "Generate a new one-use code? Any previous unused code for this student stops working."} {students.find(s => s.code === studentId)?.name} · {studentId}. Login passcodes and exam answers are unchanged.</p>
@@ -40,8 +40,8 @@ export function PhonePermission({ passcode, students }: { passcode: string; stud
       <p className="text-sm font-semibold">{result.name}</p>
       {result.code ? <>
         <div className="mt-2 flex items-center gap-3"><strong className="font-mono text-3xl text-primary">{result.code}</strong><Btn variant="ghost" title="Copy permission code" aria-label="Copy permission code" onClick={async () => { try { await navigator.clipboard.writeText(result.code ?? ""); setCopied(true); } catch { setError("Read the code from the screen; copying is unavailable."); } }}><Copy className="h-4 w-4" />{copied ? "Copied" : "Copy"}</Btn></div>
-        <p className="mt-2 text-xs text-muted-foreground">One use for this student · valid for 30 minutes · phone web access lasts 6 hours after use.</p>
-      </> : <p className="mt-2 text-sm text-accent">Phone web permission revoked.</p>}
+        <p className="mt-2 text-xs text-muted-foreground">One use for this student · valid for 30 minutes · browser exam access lasts 6 hours after use.</p>
+      </> : <p className="mt-2 text-sm text-accent">Web exam permission revoked.</p>}
     </div>}
   </Panel>;
 }

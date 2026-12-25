@@ -13,3 +13,6 @@
 - [x] Class tests: up to 4 papers per test, mixed across students (teacher Add Test)
 
 - [x] Telegram: traffic gate, live status, exam timer controls and cohort size with signed confirmations
+
+- [x] Exam security: Tecno first-departure blocking, iPhone exam ban and PC browser permission gate; automated rules and student sign-in screens checked
+- [ ] Verify invisible overlays on a real Tecno phone — needs the Android application source and a real device

@@ -13,3 +13,16 @@ export function watermarkSpot(seed: string, tick: number): { x: number; y: numbe
   for (const c of `${seed}:${tick}`) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
   return { x: 4 + (h % 56), y: 6 + ((h >>> 8) % 76) };
 }
+
+/** Tecno blocks on the first detected departure; other devices retain their existing limits. */
+export function deviceShouldBlock(kind: string | null, violations: number, allowedWarnings: number): boolean {
+  return /Tecno/i.test(kind ?? "") ? violations >= 1 : violations > allowedWarnings;
+}
+/** Ignore keyboard events in the caller; detect smaller floating-window changes on Tecno. */
+export function suspiciousExamResize(tecno: boolean, base: { w: number; h: number }, size: { w: number; h: number }): boolean {
+  return size.w < base.w * (tecno ? 0.92 : 0.75) || size.h < base.h * (tecno ? 0.88 : 0.7);
+}
+
+export function sealedDeliveryReason(kind: string | null, violations: number, reason: "blocked" | "submitted" | "timeup") {
+  return deviceShouldBlock(kind, violations, 100) ? "blocked" : reason;
+}

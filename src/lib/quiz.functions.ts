@@ -1,3 +1,5 @@
+import { deviceShouldBlock } from "@/lib/exam-integrity";
+import { QUIZ_MAX_WARNINGS } from "@/lib/quiz-rules";
 import { quizTimeLeft } from "@/lib/telegram-control";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
@@ -6,7 +8,7 @@ import { readmitDeadline, remainingSeconds, mergeAnswers, HELP_COOLDOWN_SEC } fr
 import { shuffle } from "@/lib/identity";
 import { groupByPassage } from "@/lib/paper";
 import { syncPlan } from "@/lib/room-rules";
-import { canTakeQuiz, classLabel, quizScore, QUIZ_EXTEND_MINUTES, quizShouldBlock, QUIZ_MAX_MINUTES, QUIZ_MIN_MINUTES, QUIZ_MAX_QUESTIONS, QUIZ_ENTRY_SECONDS, quizEntryState, QUIZ_MAX_PAPERS, quizPapers, paperAt, nextPaper, paperQuestionId, totalMarks } from "@/lib/quiz-rules";
+import { canTakeQuiz, classLabel, quizScore, QUIZ_EXTEND_MINUTES, QUIZ_MAX_MINUTES, QUIZ_MIN_MINUTES, QUIZ_MAX_QUESTIONS, QUIZ_ENTRY_SECONDS, quizEntryState, QUIZ_MAX_PAPERS, quizPapers, paperAt, nextPaper, paperQuestionId, totalMarks } from "@/lib/quiz-rules";
 import { teacher, student, requireExamDevice, figureLinks, validateRoomEntry, issueOfflineReceipt, type Question } from "@/lib/exam.functions";
 
 async function admin() {
@@ -60,7 +62,7 @@ export const teacherQuizzes = createServerFn({ method: "POST" })
     const list = (quizzes ?? []) as Quiz[];
     await settle(list.filter((q) => q.status === "live"));
     const { data: attempts } = list.length ? await sb.from("quiz_attempts").select("*").in("quiz_id", list.map((q) => q.id)) : { data: [] };
-    const { data: people } = await sb.from("registered_students").select("student_code,full_name,grade,section,stream").eq("stream", stream).eq("face_verified", true);
+    const { data: people } = await sb.from("registered_students").select("student_code,full_name,grade,section,stream,client_kind").eq("stream", stream).eq("face_verified", true);
     const { data: permissions } = list.length ? await sb.from("quiz_entry_permissions").select("quiz_id,student_code").in("quiz_id", list.map((q) => q.id)) : { data: [] };
     const { data: requests } = list.length ? await sb.from("quiz_requests").select("*").in("quiz_id", list.map((q) => q.id)).is("dismissed_at", null).order("created_at", { ascending: false }) : { data: [] };
     const who = new Map((people ?? []).map((p) => [p.student_code, p]));
@@ -85,7 +87,7 @@ export const teacherQuizzes = createServerFn({ method: "POST" })
         marks: qs(q).reduce((s, x) => s + x.marks, 0), status: q.status, released: q.results_released, createdAt: q.created_at,
         attempts: (attempts ?? []).filter((a) => a.quiz_id === q.id).map((a) => {
           const p = who.get(a.student_code);
-          return { paper: a.paper + 1, code: a.student_code, name: p?.full_name ?? a.student_code, section: p ? classLabel(p.grade, p.section) : "", status: a.status, score: a.score, total: a.total, violations: a.violations, submittedAt: a.submitted_at, secondsLeft: a.status === "in_progress" ? quizTimeLeft(a.deadline_at, q.paused_at) : 0 };
+          return { client: p?.client_kind ?? null, paper: a.paper + 1, code: a.student_code, name: p?.full_name ?? a.student_code, section: p ? classLabel(p.grade, p.section) : "", status: a.status, score: a.score, total: a.total, violations: a.violations, submittedAt: a.submitted_at, secondsLeft: a.status === "in_progress" ? quizTimeLeft(a.deadline_at, q.paused_at) : 0 };
         }).sort((a, b) => (b.total ? (b.score ?? 0) / b.total : -1) - (a.total ? (a.score ?? 0) / a.total : -1)),
       })),
     };
@@ -362,7 +364,7 @@ export const studentQuizSync = createServerFn({ method: "POST" })
     const mergedAnswers = mergeAnswers(a.answers as Record<string, number>, data.answers);
     const violations = Math.max(a.violations + (data.violation ? 1 : 0), data.localViolations ?? 0);
     const { score, total } = quizScore(qsOf(q, a.paper), mergedAnswers, q.bonus_questions);
-    if (quizShouldBlock(violations)) {
+    if (deviceShouldBlock(st.client_kind, violations, QUIZ_MAX_WARNINGS)) {
       await sb.from("quiz_attempts").update({ status: "blocked", answers: mergedAnswers, violations, score, total, submitted_at: now(), blocked_at: now() }).eq("id", a.id).eq("status", "in_progress");
       return { ...base, status: "blocked", violations, secondsLeft: left, timeUp: false };
     }

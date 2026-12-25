@@ -1,5 +1,5 @@
 /* Pure rules for per-section room codes, emergency web access, device monitoring and cohort sync pacing. */
-import { parseAppVersion, isMobileDevice } from "@/lib/telegram-webview";
+import { parseAppVersion, isMobileDevice, isIosDevice, isTecnoDevice, isDesktopExamApp } from "@/lib/telegram-webview";
 
 export const roomCodeManagementAllowed = (role: string) => role === "it-admin";
 export const matchesSection = (section: string, selected: string) => selected === "all" || section === selected;
@@ -70,14 +70,15 @@ export function agoLabel(at: string | null, time = Date.now()) {
   return `${Math.floor(s / 86_400)}d ago`;
 }
 
-/** "Android App v1.3", "Mobile Web", "Desktop Web" from the browser's user agent. */
-export function clientInfo(ua: string, standalone = false): { kind: string; version: string | null } {
+/** Device labels for staff monitoring; home-screen installation never changes browser permissions. */
+export function clientInfo(ua: string, standalone = false, maxTouchPoints = 0): { kind: string; version: string | null } {
+  if (isIosDevice(ua, maxTouchPoints)) return { kind: "iPhone App", version: null };
+  if (isDesktopExamApp(ua)) return { kind: "Desktop App", version: parseAppVersion(ua) };
   const app = parseAppVersion(ua);
-  if (app) return { kind: "Android App", version: app };
-  if (standalone) return { kind: "iPhone App", version: null };
-  return { kind: isMobileDevice(ua) ? "Mobile Web" : "Desktop Web", version: null };
+  if (app) return { kind: isTecnoDevice(ua) ? "Tecno Android App" : "Android App", version: app };
+  return { kind: isTecnoDevice(ua) ? "Tecno Mobile Web" : isMobileDevice(ua, maxTouchPoints) ? "Mobile Web" : "Desktop Web", version: null };
 }
 
-/** Phone browsers may only take exams while a staff-granted web permission is still active on the server. */
+/** Browsers need active server permission; iOS never accepts an override. */
 export const examDeviceAllowed = (clientKind: string | null | undefined, bypassUntil: string | null | undefined, time = Date.now()) =>
-  clientKind !== "Mobile Web" || webBypassActive(bypassUntil, time);
+  clientKind !== "iPhone App" && (["Android App", "Tecno Android App", "Desktop App"].includes(clientKind ?? "") || webBypassActive(bypassUntil, time));

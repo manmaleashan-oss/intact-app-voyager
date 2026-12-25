@@ -28,6 +28,7 @@ export function compareVersions(a: string, b: string): number {
 
 /** True only when running inside an older Android BHSSSExamApp release that must be updated. */
 export function isOutdatedApp(ua: string, latest = CURRENT_APP_VERSION): boolean {
+  if (/BHSSSDesktop/i.test(ua)) return false;
   const v = parseAppVersion(ua);
   return v !== null && compareVersions(v, latest) < 0;
 }
@@ -35,6 +36,7 @@ export function isOutdatedApp(ua: string, latest = CURRENT_APP_VERSION): boolean
 /** Reads the current browser UA and returns the installed app version if outdated, else null. */
 export function detectOutdatedApp(): string | null {
   if (typeof navigator === "undefined") return null;
+  if (/BHSSSDesktop/i.test(navigator.userAgent)) return null;
   const v = parseAppVersion(navigator.userAgent);
   return v && compareVersions(v, CURRENT_APP_VERSION) < 0 ? v : null;
 }
@@ -66,8 +68,8 @@ export function isInstalledApp(): boolean {
 }
 
 /** True on iPhone / iPad Safari or WebKit devices. */
-export function isIosDevice(ua = typeof navigator !== "undefined" ? navigator.userAgent : ""): boolean {
-  return /iPhone|iPad|iPod/i.test(ua);
+export function isIosDevice(ua = typeof navigator !== "undefined" ? navigator.userAgent : "", maxTouchPoints = typeof navigator !== "undefined" ? navigator.maxTouchPoints : 0): boolean {
+  return /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && maxTouchPoints > 1);
 }
 
 /** True on phones and tablets (including iPadOS desktop UA and phone browsers requesting Desktop site), false on laptops/desktops. */
@@ -83,12 +85,14 @@ export function isLinuxDesktop(ua: string): boolean {
   return /Linux|X11/i.test(ua) && !/Android|CrOS|BHSSSExamApp/i.test(ua);
 }
 
-/** Pure rule: phones/tablets and Linux desktops must take exams inside the installed BHSSS Exam app (or with an IT Admin code); Windows/Mac laptops may use a browser. */
+/** Identifiable Tecno models use first-departure blocking. UA detection is not native attestation. */
+export const isTecnoDevice = (ua: string) => /TECNO|HiOS/i.test(ua);
+export const isDesktopExamApp = (ua: string) => /BHSSSDesktop/i.test(ua) && parseAppVersion(ua) !== null;
+/** Every browser needs permission; home-screen installation does not grant exam access. */
 export function isWebExamBlocked(s: ExamClientSignals): boolean {
-  if (parseAppVersion(s.userAgent) !== null) return false;
-  if (isLinuxDesktop(s.userAgent)) return true;
-  if (s.isStandalone) return false;
-  return isMobileDevice(s.userAgent, s.maxTouchPoints ?? 0, s.minScreenPx);
+  if (isIosDevice(s.userAgent, s.maxTouchPoints ?? 0)) return true;
+  if (isDesktopExamApp(s.userAgent)) return false;
+  return parseAppVersion(s.userAgent) === null;
 }
 
 /** Desktop shortcuts that open developer tools, page source or system menus during an exam. */
